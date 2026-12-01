@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="extensions_title">擴充功能</string>
+    <string name="extensions_back">返回</string>
+    <string name="extensions_entry_subtitle">雲端同步、特殊裝置支援</string>
+    <string name="extensions_not_ready_note">這些功能尚未接通，切換只會記住你的選擇。</string>
+    <string name="extension_cloud_sync_title">雲端同步</string>
+    <string name="extension_cloud_sync_summary">在你的裝置之間同步行程。</string>
+    <string name="extension_device_support_title">特殊裝置支援</string>
+    <string name="extension_device_support_summary">在特定裝置上提供額外功能。</string>
+</resources>

@@ -110,7 +110,7 @@ internal fun TimeSlotButton(
 }
 
 @Composable
-private fun ClockwiseSwitch(
+internal fun ClockwiseSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
 ) {

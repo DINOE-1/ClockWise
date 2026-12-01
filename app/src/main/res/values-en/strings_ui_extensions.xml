@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="extensions_title">Extensions</string>
+    <string name="extensions_back">Back</string>
+    <string name="extensions_entry_subtitle">Cloud sync and special device support</string>
+    <string name="extensions_not_ready_note">These features are not connected yet. Switching them only records your choice.</string>
+    <string name="extension_cloud_sync_title">Cloud sync</string>
+    <string name="extension_cloud_sync_summary">Sync your schedule across your devices.</string>
+    <string name="extension_device_support_title">Special device support</string>
+    <string name="extension_device_support_summary">Extra features on supported devices.</string>
+</resources>

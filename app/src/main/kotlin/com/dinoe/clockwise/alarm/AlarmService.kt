@@ -27,13 +27,17 @@ import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.ScheduleResult
+import com.dinoe.clockwise.ui.Extension
+import com.dinoe.clockwise.ui.ExtensionsPreferences
 import com.dinoe.clockwise.ui.withAppLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
@@ -67,6 +71,7 @@ class AlarmService : Service() {
 
     private var mediaPlayer: MediaPlayer? = null
     private var vibrator: Vibrator? = null
+    private var alarmMediaSession: AlarmMediaSession? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
@@ -149,6 +154,7 @@ class AlarmService : Service() {
         acquireWakeLock()
         startAudio()
         startVibration()
+        publishMediaSession(alarmId, fullScreenIntent)
         handler.postDelayed(stopRunnable, MAX_DURATION_MILLIS)
 
         // Only now is the alarm actually ringing. A one-shot alarm (including a snooze that has
@@ -228,6 +234,9 @@ class AlarmService : Service() {
     private fun stopPlayback() {
         handler.removeCallbacks(stopRunnable)
 
+        alarmMediaSession?.stop()
+        alarmMediaSession = null
+
         mediaPlayer?.let { player ->
             try {
                 if (player.isPlaying) player.stop()
@@ -301,6 +310,31 @@ class AlarmService : Service() {
         } catch (_: Exception) {
             player.release()
             null
+        }
+    }
+
+    /**
+     * A wristband can only reach a ringing alarm through the media session it binds to, so one is
+     * published only when Settings → Extensions has "Special device support" on. The setting is
+     * read off the main thread; an alarm that is already gone by then is left alone.
+     */
+    private fun publishMediaSession(alarmId: Long, activityIntent: PendingIntent) {
+        val title = currentName.ifBlank { getString(R.string.alarm_ringing_title) }
+        val subtitle = formatTime(currentTime)
+        CoroutineScope(Dispatchers.IO).launch {
+            val enabled = runCatching {
+                ExtensionsPreferences(this@AlarmService).enabled.first()
+            }.getOrDefault(emptySet())
+            if (Extension.DEVICE_SUPPORT !in enabled) return@launch
+            withContext(Dispatchers.Main) {
+                if (currentAlarmId != alarmId) return@withContext
+                alarmMediaSession?.stop()
+                // Posted rather than called inline: the dismiss runs while the session is still
+                // dispatching the key, and stopping releases that same session.
+                alarmMediaSession = AlarmMediaSession(this@AlarmService) {
+                    handler.post { stopAlarm() }
+                }.also { session -> session.start(title, subtitle, activityIntent) }
+            }
         }
     }
 

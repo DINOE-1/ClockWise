@@ -17,13 +17,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -38,6 +44,8 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,7 +95,9 @@ fun ClockwiseScreenHeader(
                 text = title,
                 style = titleStyle ?: MaterialTheme.typography.headlineSmall,
                 color = colors.ink,
-                maxLines = 1,
+                // Two lines, not one: a locale whose month name is longer than the phone is wide
+                // wraps instead of truncating, and the header's minimum height still holds.
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -150,10 +160,18 @@ fun TimetableRow(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Clockwise.colors
+    val haptics = LocalHapticFeedback.current
     val interactive = when {
         onClick != null || onLongClick != null -> modifier.combinedClickable(
             onClick = onClick ?: {},
-            onLongClick = onLongClick,
+            // A long press is the app's hidden verb; the buzz is what tells the reader the press
+            // registered before the sheet they did not expect appears.
+            onLongClick = onLongClick?.let { longClick ->
+                {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    longClick()
+                }
+            },
         )
 
         else -> modifier
@@ -194,7 +212,11 @@ fun Rule(modifier: Modifier = Modifier, strong: Boolean = false) {
     )
 }
 
-/** Empty is a place to start, not a mood: say what is missing and offer the verb that fixes it. */
+/**
+ * Empty is a place to start, not a mood: say what is missing, and offer the verb that fixes it when
+ * the screen does not already offer it — a screen whose floating add button is on screen states the
+ * fact only, so the same verb is not printed twice.
+ */
 @Composable
 fun EmptyNotice(
     title: String,
@@ -208,13 +230,15 @@ fun EmptyNotice(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp),
         shape = MaterialTheme.shapes.large,
         color = colors.surfaceLow,
         contentColor = colors.ink,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 24.dp, vertical = 28.dp),
+            // Compact enough that the start action stays visible at the largest text scale; the
+            // notice's own pane scrolls if a longer locale still overruns it.
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(text = title, style = MaterialTheme.typography.titleMedium, color = colors.ink)
@@ -226,12 +250,47 @@ fun EmptyNotice(
                 textAlign = TextAlign.Center,
             )
             if (actionLabel != null && onAction != null) {
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 InkButton(text = actionLabel, onClick = onAction)
             }
         }
     }
 }
+
+/**
+ * The app's only create verb: one screen-level add action, at the end of the surface where a thumb
+ * already rests. It keeps the flat ink-pill language — no elevation, the large corner — so it reads
+ * as the primary action rather than a second layer floating over the page. A screen shows exactly
+ * one of these; anything else that would add an entry is a duplicate and belongs nowhere.
+ */
+@Composable
+fun ClockwiseAddFab(
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = Clockwise.colors
+    FloatingActionButton(
+        onClick = onClick,
+        // The whole 56 dp is the tap target, comfortably above the 48 dp floor.
+        modifier = modifier.size(56.dp),
+        shape = MaterialTheme.shapes.large,
+        containerColor = colors.ink,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = contentDescription,
+        )
+    }
+}
+
+/**
+ * The room a list keeps below its last row so [ClockwiseAddFab] never covers it: the button's 56 dp
+ * plus the gap Scaffold leaves under it and the gap the last row needs.
+ */
+val ClockwiseAddFabContentClearance = 88.dp
 
 /** The app's primary action: an ink pill. */
 @Composable

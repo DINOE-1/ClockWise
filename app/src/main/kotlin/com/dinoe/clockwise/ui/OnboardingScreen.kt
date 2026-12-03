@@ -7,6 +7,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -150,11 +151,9 @@ fun OnboardingScreen(onFinish: () -> Unit) {
 
     BackHandler(enabled = currentPage > 0) { goToPage(currentPage - 1) }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Clockwise.colors.paper),
-    ) {
+    // The paper stays full-bleed; the pages keep a readable measure on a wide window instead of
+    // stretching the illustrations across a tablet.
+    ReadableContentColumn(modifier = Modifier.background(Clockwise.colors.paper)) {
         ManualHeader(
             pageNumber = currentPage + 1,
             pageCount = pageCount,
@@ -492,59 +491,70 @@ private fun LanguageOption(
 private fun TutorialPage(page: OnboardingTutorialPage, showSwipeHint: Boolean) {
     val colors = Clockwise.colors
     val type = Clockwise.type
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
-    ) {
-        Text(
-            text = stringResource(page.titleRes),
-            style = type.headline,
-            color = colors.ink,
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = stringResource(page.bodyRes),
-            style = type.body,
-            color = colors.inkMuted,
-        )
-        Spacer(modifier = Modifier.height(22.dp))
-        // Canvas illustrations need the whole card; list illustrations hug their content so the
-        // card never opens onto empty paper.
-        val fillsCard = page.illustration.let {
-            it == OnboardingIllustration.CALENDAR_MONTH ||
-                it == OnboardingIllustration.CALENDAR_DAY ||
-                it == OnboardingIllustration.AI
-        }
-        ClockwiseCard(
+    // Canvas illustrations need the whole card; list illustrations hug their content so the
+    // card never opens onto empty paper.
+    val fillsCard = page.illustration.let {
+        it == OnboardingIllustration.CALENDAR_MONTH ||
+            it == OnboardingIllustration.CALENDAR_DAY ||
+            it == OnboardingIllustration.AI
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        // The words may grow with the type size, but never past half the page: past that they
+        // scroll inside their own half, so the illustration and the footer keep their places.
+        val textMaxHeight = maxHeight / 2
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .then(if (fillsCard) Modifier.weight(1f) else Modifier)
-                .clearAndSetSemantics {},
+                .fillMaxSize()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
         ) {
-            Box(
+            Column(
+                modifier = Modifier
+                    .heightIn(max = textMaxHeight)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = stringResource(page.titleRes),
+                    style = type.headline,
+                    color = colors.ink,
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = stringResource(page.bodyRes),
+                    style = type.body,
+                    color = colors.inkMuted,
+                )
+            }
+            Spacer(modifier = Modifier.height(22.dp))
+            ClockwiseCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (fillsCard) Modifier.fillMaxHeight() else Modifier)
-                    .padding(16.dp),
+                    .then(if (fillsCard) Modifier.weight(1f) else Modifier)
+                    .clearAndSetSemantics {},
             ) {
-                when (page.illustration) {
-                    OnboardingIllustration.CALENDAR_MONTH -> CalendarMonthIllustration()
-                    OnboardingIllustration.CALENDAR_DAY -> CalendarDayIllustration()
-                    OnboardingIllustration.ALARMS -> AlarmIllustration()
-                    OnboardingIllustration.AI -> AiIllustration()
-                    OnboardingIllustration.TAGS -> TagsIllustration()
-                    OnboardingIllustration.SETTINGS -> SettingsIllustration()
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (fillsCard) Modifier.fillMaxHeight() else Modifier)
+                        .padding(16.dp),
+                ) {
+                    when (page.illustration) {
+                        OnboardingIllustration.CALENDAR_MONTH -> CalendarMonthIllustration()
+                        OnboardingIllustration.CALENDAR_DAY -> CalendarDayIllustration()
+                        OnboardingIllustration.ALARMS -> AlarmIllustration()
+                        OnboardingIllustration.AI -> AiIllustration()
+                        OnboardingIllustration.TAGS -> TagsIllustration()
+                        OnboardingIllustration.SETTINGS -> SettingsIllustration()
+                    }
                 }
             }
-        }
-        if (showSwipeHint) {
-            Spacer(modifier = Modifier.height(12.dp))
-            Text(
-                text = stringResource(R.string.onboarding_swipe_hint),
-                style = type.monoMeta,
-                color = colors.inkMuted,
-            )
+            if (showSwipeHint) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = stringResource(R.string.onboarding_swipe_hint),
+                    style = type.monoMeta,
+                    color = colors.inkMuted,
+                )
+            }
         }
     }
 }

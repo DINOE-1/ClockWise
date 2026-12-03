@@ -15,7 +15,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseTypo
 import com.dinoe.clockwise.ui.design.ClockwiseTypography
 import com.dinoe.clockwise.ui.design.EnamelLight
@@ -174,13 +177,31 @@ fun rememberDatePatternFormatter(skeleton: String): DateTimeFormatter {
     }
 }
 
-/** Monday-first weekday labels (short form) supplied by the current locale. */
+/**
+ * Monday-first weekday labels supplied by the current locale.
+ *
+ * The short form is the readable one as long as it fits a [minCellWidthDp] column. When a larger
+ * system text size (or a longer locale) would push the short names into their neighbours, the
+ * locale's narrow form takes over: a one-glyph column label is still a label, while two words
+ * touching each other are neither readable nor tappable.
+ */
 @Composable
-fun rememberWeekdayLabels(): List<String> {
+fun rememberWeekdayLabels(minCellWidthDp: Float = TouchFloorDp): List<String> {
     val locale = rememberLocale()
-    return remember(locale) {
-        (1..7).map { day ->
-            DayOfWeek.of(day).getDisplayName(TextStyle.SHORT, locale)
-        }
+    val style = Clockwise.type.label
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val shortLabels = remember(locale) { weekdayNames(TextStyle.SHORT, locale) }
+    val shortFits = remember(shortLabels, style, measurer, density, minCellWidthDp) {
+        val widestPx = shortLabels.maxOf { label -> measurer.measure(label, style).size.width }
+        with(density) { widestPx.toDp().value } <= minCellWidthDp
+    }
+    return if (shortFits) {
+        shortLabels
+    } else {
+        remember(locale) { weekdayNames(TextStyle.NARROW, locale) }
     }
 }
+
+private fun weekdayNames(textStyle: TextStyle, locale: Locale): List<String> =
+    (1..7).map { day -> DayOfWeek.of(day).getDisplayName(textStyle, locale) }

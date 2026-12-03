@@ -8,12 +8,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -172,10 +174,10 @@ fun AiScreen(
         if (showSessions) viewModel.refreshSessions()
     }
 
+    // The composer owns the keyboard inset; padding the whole scaffold here is what used to lift the
+    // composer a tab bar's height off the keys it is typed on.
     Scaffold(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding(),
+        modifier = Modifier.fillMaxSize(),
         containerColor = colors.paper,
         // The header owns the status bar inset and the tab rail owns the navigation bar inset.
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
@@ -257,50 +259,59 @@ fun AiScreen(
                     modifier = Modifier.weight(1f),
                 )
             } else {
-                LazyColumn(
-                    state = listState,
+                // A wide window keeps the transcript in a readable column; the page behind it stays
+                // full-bleed, so only the words are held to a measure.
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    contentPadding = PaddingValues(
-                        start = AiGutter,
-                        end = AiGutter,
-                        top = 16.dp,
-                        bottom = 20.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    items(messages, key = { it.id }) { item ->
-                        when (item) {
-                            is AiChatItem.User -> UserMessage(
-                                text = item.text,
-                                image = item.image,
-                                thumbnails = viewModel.thumbnails,
-                            )
-                            is AiChatItem.Assistant -> AssistantMessage(item.text)
-                            is AiChatItem.Notice -> NoticeMessage(item.text)
-                            is AiChatItem.Error -> ErrorMessage(
-                                text = item.text,
-                                retryable = item.retryable,
-                                onRetry = viewModel::retry,
-                            )
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxHeight()
+                            .width(constrainedContentWidthDp(maxWidth.value).dp),
+                        contentPadding = PaddingValues(
+                            start = AiGutter,
+                            end = AiGutter,
+                            top = 16.dp,
+                            bottom = 20.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        items(messages, key = { it.id }) { item ->
+                            when (item) {
+                                is AiChatItem.User -> UserMessage(
+                                    text = item.text,
+                                    image = item.image,
+                                    thumbnails = viewModel.thumbnails,
+                                )
+                                is AiChatItem.Assistant -> AssistantMessage(item.text)
+                                is AiChatItem.Notice -> NoticeMessage(item.text)
+                                is AiChatItem.Error -> ErrorMessage(
+                                    text = item.text,
+                                    retryable = item.retryable,
+                                    onRetry = viewModel::retry,
+                                )
 
-                            is AiChatItem.Proposal -> ProposalCard(
-                                item = item,
-                                busy = viewModel.isBusy && item.state == ProposalState.PENDING,
-                                allTags = allTags,
-                                timePickerStyle = timePickerStyle,
-                                onConfirm = viewModel::confirmProposal,
-                                onCancel = viewModel::cancelProposal,
-                                onUpdateAlarm = viewModel::updateAlarmDraft,
-                                onUpdateAlarmStack = viewModel::updateAlarmStackDraft,
-                                onUpdateEvent = viewModel::updateEventDraft,
-                            )
+                                is AiChatItem.Proposal -> ProposalCard(
+                                    item = item,
+                                    busy = viewModel.isBusy && item.state == ProposalState.PENDING,
+                                    allTags = allTags,
+                                    timePickerStyle = timePickerStyle,
+                                    onConfirm = viewModel::confirmProposal,
+                                    onCancel = viewModel::cancelProposal,
+                                    onUpdateAlarm = viewModel::updateAlarmDraft,
+                                    onUpdateAlarmStack = viewModel::updateAlarmStackDraft,
+                                    onUpdateEvent = viewModel::updateEventDraft,
+                                )
+                            }
                         }
-                    }
-                    if (viewModel.isBusy && !viewModel.hasPendingProposal) {
-                        item(key = -1L) {
-                            BusyRow(status = viewModel.statusText)
+                        if (viewModel.isBusy && !viewModel.hasPendingProposal) {
+                            item(key = -1L) {
+                                BusyRow(status = viewModel.statusText)
+                            }
                         }
                     }
                 }
@@ -1524,105 +1535,113 @@ private fun AiInputBar(
         color = colors.surfaceLow,
         contentColor = colors.ink,
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = AiGutter, vertical = 10.dp),
-        ) {
-            if (imagePreview != null || imageLoading) {
-                AttachmentPreview(
-                    image = imagePreview,
-                    loading = imageLoading,
-                    onRemove = onRemoveImage,
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-            Row(verticalAlignment = Alignment.Bottom) {
-                FilledIconButton(
-                    onClick = onAttach,
-                    enabled = enabled && !imageLoading,
-                    modifier = Modifier.size(48.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = colors.surfaceHigh,
-                        contentColor = colors.ink,
-                        disabledContainerColor = colors.surfaceHigh,
-                        disabledContentColor = colors.inkFaint,
-                    ),
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_add_photo),
-                        contentDescription = stringResource(R.string.ai_image_attach),
+        // The composer is the one owner of the keyboard inset on this screen: the surface reaches the
+        // window's bottom edge, and its content is lifted to sit directly on the keys. A wide window
+        // holds the field to a readable measure instead of stretching it edge to edge.
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val composerWidth = constrainedContentWidthDp(maxWidth.value).dp
+            Column(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .width(composerWidth)
+                    .imePadding()
+                    .padding(horizontal = AiGutter, vertical = 10.dp),
+            ) {
+                if (imagePreview != null || imageLoading) {
+                    AttachmentPreview(
+                        image = imagePreview,
+                        loading = imageLoading,
+                        onRemove = onRemoveImage,
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
                 }
-                Spacer(modifier = Modifier.width(10.dp))
-                TextField(
-                    value = text,
-                    onValueChange = { text = it.take(AiTokenBudget.MAX_USER_CHARS) },
-                    modifier = Modifier.weight(1f),
-                    enabled = enabled,
-                    placeholder = {
-                        Text(
-                            text = stringResource(
-                                if (pendingProposal) {
-                                    R.string.ai_input_pending
-                                } else {
-                                    R.string.ai_input_hint
-                                },
-                            ),
-                            style = type.body,
+                Row(verticalAlignment = Alignment.Bottom) {
+                    FilledIconButton(
+                        onClick = onAttach,
+                        enabled = enabled && !imageLoading,
+                        modifier = Modifier.size(48.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.surfaceHigh,
+                            contentColor = colors.ink,
+                            disabledContainerColor = colors.surfaceHigh,
+                            disabledContentColor = colors.inkFaint,
+                        ),
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_add_photo),
+                            contentDescription = stringResource(R.string.ai_image_attach),
                         )
-                    },
-                    textStyle = type.body,
-                    maxLines = 5,
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = colors.surfaceContainer,
-                        unfocusedContainerColor = colors.surfaceContainer,
-                        disabledContainerColor = colors.surfaceContainer,
-                        focusedTextColor = colors.ink,
-                        unfocusedTextColor = colors.ink,
-                        disabledTextColor = colors.inkMuted,
-                        cursorColor = colors.ink,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                        disabledIndicatorColor = Color.Transparent,
-                        focusedPlaceholderColor = colors.inkMuted,
-                        unfocusedPlaceholderColor = colors.inkMuted,
-                        disabledPlaceholderColor = colors.inkFaint,
-                    ),
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                FilledIconButton(
-                    onClick = if (isBusy) {
-                        onStop
-                    } else {
-                        {
-                            val typed = text
-                            text = ""
-                            onSend(typed)
+                    }
+                    Spacer(modifier = Modifier.width(10.dp))
+                    TextField(
+                        value = text,
+                        onValueChange = { text = it.take(AiTokenBudget.MAX_USER_CHARS) },
+                        modifier = Modifier.weight(1f),
+                        enabled = enabled,
+                        placeholder = {
+                            Text(
+                                text = stringResource(
+                                    if (pendingProposal) {
+                                        R.string.ai_input_pending
+                                    } else {
+                                        R.string.ai_input_hint
+                                    },
+                                ),
+                                style = type.body,
+                            )
+                        },
+                        textStyle = type.body,
+                        maxLines = 5,
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = TextFieldDefaults.colors(
+                            focusedContainerColor = colors.surfaceContainer,
+                            unfocusedContainerColor = colors.surfaceContainer,
+                            disabledContainerColor = colors.surfaceContainer,
+                            focusedTextColor = colors.ink,
+                            unfocusedTextColor = colors.ink,
+                            disabledTextColor = colors.inkMuted,
+                            cursorColor = colors.ink,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent,
+                            focusedPlaceholderColor = colors.inkMuted,
+                            unfocusedPlaceholderColor = colors.inkMuted,
+                            disabledPlaceholderColor = colors.inkFaint,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    FilledIconButton(
+                        onClick = if (isBusy) {
+                            onStop
+                        } else {
+                            {
+                                val typed = text
+                                text = ""
+                                onSend(typed)
+                            }
+                        },
+                        enabled = if (isBusy) !pendingProposal else canSend,
+                        modifier = Modifier.size(48.dp),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = colors.ink,
+                            contentColor = colors.paper,
+                            disabledContainerColor = colors.surfaceHigh,
+                            disabledContentColor = colors.inkFaint,
+                        ),
+                    ) {
+                        if (isBusy && !pendingProposal) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.ai_stop),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = stringResource(R.string.ai_send),
+                            )
                         }
-                    },
-                    enabled = if (isBusy) !pendingProposal else canSend,
-                    modifier = Modifier.size(48.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = colors.ink,
-                        contentColor = colors.paper,
-                        disabledContainerColor = colors.surfaceHigh,
-                        disabledContentColor = colors.inkFaint,
-                    ),
-                ) {
-                    if (isBusy && !pendingProposal) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.ai_stop),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = stringResource(R.string.ai_send),
-                        )
                     }
                 }
             }

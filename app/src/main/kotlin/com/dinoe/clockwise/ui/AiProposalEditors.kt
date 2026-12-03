@@ -81,8 +81,9 @@ private val SheetInset = 16.dp
 private const val STAMP_SEPARATOR = " / "
 
 /**
- * The edit sheet: the mono stamp (a date, a count), the title, the fields, then the two actions.
- * Every dialog in this file is one of these.
+ * The edit sheet: the mono stamp (a date, a count) and the title held at the top, the fields in the
+ * scrolling region, then the two actions pinned below it so they stay above the keyboard. Every
+ * dialog in this file is one of these.
  */
 @Composable
 private fun EditorSheet(
@@ -95,13 +96,15 @@ private fun EditorSheet(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // Bounded height so the weighted field area resolves and the actions never scroll away.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
-                .padding(start = SheetInset, end = SheetInset, top = 4.dp, bottom = SheetInset)
-                .verticalScroll(rememberScrollState()),
+                .heightIn(max = sheetMaxHeight)
+                .padding(start = SheetInset, end = SheetInset, top = 4.dp, bottom = SheetInset),
         ) {
             if (overline != null) {
                 Text(
@@ -114,11 +117,19 @@ private fun EditorSheet(
                 Spacer(modifier = Modifier.height(3.dp))
             }
             Text(text = title, style = type.title, color = colors.ink)
-            Spacer(modifier = Modifier.height(16.dp))
-            content()
-            Spacer(modifier = Modifier.height(20.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Spacer(modifier = Modifier.height(16.dp))
+                content()
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 20.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

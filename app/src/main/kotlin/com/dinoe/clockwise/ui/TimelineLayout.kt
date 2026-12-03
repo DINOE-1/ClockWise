@@ -121,6 +121,60 @@ internal fun layoutTimelineEvents(instances: List<TimelineInstance>): List<Timel
     return result
 }
 
+/** A vertical band of the day, in dp from its top, that a finger may land in. */
+internal data class TouchSpan(val startDp: Float, val endDp: Float)
+
+/**
+ * Grows each of [spans] around its own centre until it is at least [minSpanDp] tall, clamped to
+ * `[lowerBoundDp, upperBoundDp]`, and then hands each shared gap to the neighbour whose centre is
+ * nearest it: where two grown spans overlap, they meet at the midpoint between the earlier span's
+ * end and the later span's start.
+ *
+ * This is the difference between a drawing a thumb can see and a target a thumb can hit: a
+ * fifteen-minute block stays fifteen minutes of ink, but the finger gets the floor. The result
+ * keeps the input's order, so a caller can pair it back up with the elements it passed in.
+ *
+ * A split never takes a span back inside its own original bounds: the meeting point is the midpoint
+ * only where that midpoint still covers both drawings, so a span whose neighbour grew over it keeps
+ * all of its own ink. Two originals that themselves overlap therefore still share a patch after the
+ * split, and drawing order decides who wins there — a target smaller than its own drawing is the one
+ * failure this function will not produce.
+ */
+internal fun expandTouchSpans(
+    spans: List<TouchSpan>,
+    minSpanDp: Float = TouchFloorDp,
+    lowerBoundDp: Float = 0f,
+    upperBoundDp: Float = Float.MAX_VALUE,
+): List<TouchSpan> {
+    val grown = spans.map { span ->
+        val centre = (span.startDp + span.endDp) / 2f
+        val half = maxOf(minSpanDp, span.endDp - span.startDp) / 2f
+        val start = (centre - half).coerceIn(lowerBoundDp, upperBoundDp)
+        val end = (centre + half).coerceIn(lowerBoundDp, upperBoundDp)
+        TouchSpan(start, end.coerceAtLeast(start))
+    }
+    val ordered = grown.indices.sortedWith(compareBy({ grown[it].startDp }, { grown[it].endDp }))
+    val separated = grown.toMutableList()
+    for (index in 1 until ordered.size) {
+        val previousIndex = ordered[index - 1]
+        val currentIndex = ordered[index]
+        val previous = separated[previousIndex]
+        val current = separated[currentIndex]
+        if (current.startDp < previous.endDp) {
+            val midpoint = (previous.endDp + current.startDp) / 2f
+            separated[previousIndex] = previous.copy(
+                endDp = maxOf(spans[previousIndex].endDp, midpoint)
+                    .coerceIn(lowerBoundDp, upperBoundDp),
+            )
+            separated[currentIndex] = current.copy(
+                startDp = minOf(spans[currentIndex].startDp, midpoint)
+                    .coerceIn(lowerBoundDp, upperBoundDp),
+            )
+        }
+    }
+    return separated
+}
+
 // Defaults for a new event: the next half hour and one hour after that.
 internal fun defaultTimeRange(now: LocalTime = LocalTime.now()): Pair<Int, Int> {
     val rounded = now.withSecond(0).withNano(0)

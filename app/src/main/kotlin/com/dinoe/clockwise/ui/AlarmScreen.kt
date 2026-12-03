@@ -19,12 +19,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,7 +39,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -92,6 +95,8 @@ import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.ScheduleResult
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseAddFab
+import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
 import com.dinoe.clockwise.ui.design.ClockwiseBottomSheet
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
 import com.dinoe.clockwise.ui.design.DangerButton
@@ -111,8 +116,9 @@ import java.time.format.DateTimeFormatter
 private val StackPeekStep = 10.dp
 private const val StackPeekLayers = 3
 
-// Snackbar has no custom duration, so show it indefinitely and dismiss after this long.
-private const val SAVED_NOTICE_MILLIS = 1_500L
+// Snackbar has no custom duration, so show it indefinitely and dismiss after this long. Long
+// enough to read the confirmation, short enough to be gone before the next action.
+private const val SAVED_NOTICE_MILLIS = 3_000L
 
 // Height and chevron animations of a stack; members leave the drawer list after this long.
 private const val STACK_ANIMATION_MILLIS = 220
@@ -247,9 +253,11 @@ fun AlarmScreen(
 
     var showAddDialog by remember { mutableStateOf(false) }
     var showAddStackDialog by remember { mutableStateOf(false) }
+    // The one add menu, anchored to the screen's floating button at the bottom corner.
     var addMenuExpanded by remember { mutableStateOf(false) }
     var alarmToEdit by remember { mutableStateOf<Alarm?>(null) }
     var alarmToView by remember { mutableStateOf<Alarm?>(null) }
+    var alarmToDelete by remember { mutableStateOf<Alarm?>(null) }
 
     // Long-press enters multi-select; taps then toggle rows for a batch delete.
     var selectionMode by remember { mutableStateOf(false) }
@@ -391,6 +399,39 @@ fun AlarmScreen(
         // The header carries the status bar padding; the tab rail below owns the navigation bar.
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        // The app's single create verb, and the two kinds of alarm it can start. A batch selection
+        // turns the list into a checklist, so the create verb steps aside.
+        floatingActionButton = {
+            if (!selectionMode) {
+                Box {
+                    ClockwiseAddFab(
+                        contentDescription = stringResource(R.string.add_alarm),
+                        onClick = { addMenuExpanded = true },
+                    )
+                    DropdownMenu(
+                        expanded = addMenuExpanded,
+                        onDismissRequest = { addMenuExpanded = false },
+                        containerColor = Clockwise.colors.sheet,
+                        shape = MaterialTheme.shapes.medium,
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.add_alarm_single)) },
+                            onClick = {
+                                addMenuExpanded = false
+                                showAddDialog = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.add_alarm_stack)) },
+                            onClick = {
+                                addMenuExpanded = false
+                                showAddStackDialog = true
+                            },
+                        )
+                    }
+                }
+            }
+        },
     ) { innerPadding ->
         Column(
             modifier = Modifier
@@ -404,19 +445,7 @@ fun AlarmScreen(
                     onDelete = { showDeleteSelectionDialog = true },
                 )
             } else {
-                AlarmHeader(
-                    enabledCount = enabledCount,
-                    menuExpanded = addMenuExpanded,
-                    onMenuExpandedChange = { addMenuExpanded = it },
-                    onAddSingle = {
-                        addMenuExpanded = false
-                        showAddDialog = true
-                    },
-                    onAddStack = {
-                        addMenuExpanded = false
-                        showAddStackDialog = true
-                    },
-                )
+                AlarmHeader(enabledCount = enabledCount)
             }
             AlarmRingBanner(
                 groups = groups,
@@ -435,14 +464,18 @@ fun AlarmScreen(
                     EmptyNotice(
                         title = stringResource(R.string.alarm_empty),
                         body = stringResource(R.string.alarm_empty_body),
-                        actionLabel = stringResource(R.string.add_alarm),
-                        onAction = { showAddDialog = true },
                     )
                 }
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                    // The floating button sits over the last row's corner, so the list ends above it.
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        top = 8.dp,
+                        bottom = ClockwiseAddFabContentClearance,
+                    ),
                     // Drawer rows bring their own gap, so a row that shrinks out takes it with it.
                     verticalArrangement = if (drawerExpansion) {
                         Arrangement.Top
@@ -554,6 +587,11 @@ fun AlarmScreen(
             initialTags = alarmTagMap[alarm.id].orEmpty(),
             timePickerStyle = timePickerStyle,
             onDismiss = { alarmToEdit = null },
+            // Deleting from the editor waits for the same confirmation the batch delete shows.
+            onDeleteRequested = {
+                alarmToEdit = null
+                alarmToDelete = alarm
+            },
             onSave = { seconds, name, note, oneTime, ringtone, tags ->
                 viewModel.updateAlarmDetails(
                     alarm,
@@ -571,6 +609,33 @@ fun AlarmScreen(
                 )
             },
         )
+    }
+
+    alarmToDelete?.let { alarm ->
+        AlarmSheet(
+            title = stringResource(R.string.delete_alarm),
+            onDismiss = { alarmToDelete = null },
+            actions = {
+                QuietButton(
+                    text = stringResource(R.string.cancel),
+                    onClick = { alarmToDelete = null },
+                )
+                DangerButton(
+                    text = stringResource(R.string.delete),
+                    onClick = {
+                        viewModel.deleteAlarms(listOf(alarm))
+                        alarmToDelete = null
+                    },
+                )
+            },
+        ) {
+            // One alarm, asked in the same words the batch delete uses.
+            Text(
+                text = pluralStringResource(R.plurals.alarm_multi_delete_confirmation, 1, 1),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Clockwise.colors.inkMuted,
+            )
+        }
     }
 
     alarmToView?.let { alarm ->
@@ -691,48 +756,13 @@ fun AlarmScreen(
     }
 }
 
-// The two ways to add an alarm live in the menu behind the header's add action.
+// The header states the screen and how many alarms are live. Both ways to add an alarm live in
+// the menu on the screen's floating button, at the bottom corner where the thumb already is.
 @Composable
-private fun AlarmHeader(
-    enabledCount: Int,
-    menuExpanded: Boolean,
-    onMenuExpandedChange: (Boolean) -> Unit,
-    onAddSingle: () -> Unit,
-    onAddStack: () -> Unit,
-) {
-    val colors = Clockwise.colors
+private fun AlarmHeader(enabledCount: Int) {
     ClockwiseScreenHeader(
         title = stringResource(R.string.alarm_title),
         overline = stringResource(R.string.alarm_enabled_count, enabledCount),
-        actions = {
-            Box {
-                IconButton(
-                    onClick = { onMenuExpandedChange(!menuExpanded) },
-                    modifier = Modifier.size(48.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = stringResource(R.string.add_alarm),
-                        tint = colors.ink,
-                    )
-                }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { onMenuExpandedChange(false) },
-                    containerColor = colors.sheet,
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.add_alarm_single)) },
-                        onClick = onAddSingle,
-                    )
-                    DropdownMenuItem(
-                        text = { Text(stringResource(R.string.add_alarm_stack)) },
-                        onClick = onAddStack,
-                    )
-                }
-            }
-        },
     )
 }
 
@@ -1098,28 +1128,46 @@ private fun AlarmRow(
     }
 }
 
-/** A sheet rising from the bottom edge: a title, the fields, then the actions on one line. */
+/**
+ * A sheet rising from the bottom edge: the title, the fields, then the actions on one line.
+ *
+ * It takes a fraction of the window the keyboard leaves, so the action row stays on screen and
+ * above the keys while the reader types; only the fields scroll. The actions wrap onto a second
+ * line rather than clipping when the sheet is narrow or the text is large.
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AlarmSheet(
     title: String,
     onDismiss: () -> Unit,
-    actions: @Composable RowScope.() -> Unit,
+    actions: @Composable FlowRowScope.() -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // Bounded height so the weighted field area resolves and the actions never leave the sheet.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)
-                .verticalScroll(rememberScrollState()),
+                .imePadding()
+                .heightIn(max = sheetMaxHeight)
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(text = title, style = Clockwise.type.title, color = Clockwise.colors.ink)
-            content()
-            Row(
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                content()
+            }
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
             ) {
                 actions()
             }
@@ -1269,6 +1317,9 @@ private fun AddAlarmStackDialog(
                             timeIndex != index
                         }
                     },
+                    // Spelled out rather than inherited: the row is a remove control beside a
+                    // field, and both sides of it must reach the touch floor.
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
@@ -1336,6 +1387,7 @@ private fun EditAlarmDialog(
     initialTags: List<Tag>,
     timePickerStyle: TimePickerStyle,
     onDismiss: () -> Unit,
+    onDeleteRequested: () -> Unit,
     onSave: (Int, String, String, Boolean, String, List<Tag>) -> Unit,
 ) {
     var secondsOfDay by rememberSaveable(alarm.id) { mutableIntStateOf(alarm.time) }
@@ -1357,6 +1409,8 @@ private fun EditAlarmDialog(
         title = stringResource(R.string.edit_alarm),
         onDismiss = onDismiss,
         actions = {
+            // A verb the editor owns rather than a gesture to discover; it still asks first.
+            DangerButton(text = stringResource(R.string.delete), onClick = onDeleteRequested)
             QuietButton(text = stringResource(R.string.cancel), onClick = onDismiss)
             InkButton(
                 text = stringResource(R.string.save),

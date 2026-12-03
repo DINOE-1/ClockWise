@@ -195,7 +195,10 @@ fun TagColorPicker(
     }
 }
 
-/** A round swatch; the chosen one is ringed with the signal colour and ticked. */
+/**
+ * A round swatch; the chosen one is ringed with the signal colour and ticked. The drawing stays
+ * 28 dp, but the swatch is touched as a 48 dp square, so picking a colour is not a pinpoint task.
+ */
 @Composable
 private fun ColorSwatch(
     color: Color,
@@ -206,7 +209,7 @@ private fun ColorSwatch(
     val colors = Clockwise.colors
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(TouchFloorDp.dp)
             .clip(CircleShape)
             .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
             .semantics { contentDescription = description },

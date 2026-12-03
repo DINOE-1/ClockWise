@@ -49,7 +49,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -103,25 +102,27 @@ fun AiSettingsScreen(
         }
     }
 
-    if (detailId == null) {
-        AiSettingsList(
-            config = config,
-            snackbarHostState = snackbarHostState,
-            onBack = onBack,
-            onProviderClick = { providerId ->
-                viewModel.resetTestState()
-                detailKey = providerId.prefKey
-            },
-        )
-    } else {
-        AiProviderDetail(
-            providerId = detailId,
-            provider = config?.provider(detailId),
-            isActive = config?.activeProviderId == detailId,
-            viewModel = viewModel,
-            snackbarHostState = snackbarHostState,
-            onBack = { detailKey = null },
-        )
+    ReadableContentColumn {
+        if (detailId == null) {
+            AiSettingsList(
+                config = config,
+                snackbarHostState = snackbarHostState,
+                onBack = onBack,
+                onProviderClick = { providerId ->
+                    viewModel.resetTestState()
+                    detailKey = providerId.prefKey
+                },
+            )
+        } else {
+            AiProviderDetail(
+                providerId = detailId,
+                provider = config?.provider(detailId),
+                isActive = config?.activeProviderId == detailId,
+                viewModel = viewModel,
+                snackbarHostState = snackbarHostState,
+                onBack = { detailKey = null },
+            )
+        }
     }
 }
 
@@ -263,12 +264,11 @@ private fun ProviderRow(
             style = type.bodySmall,
             color = if (provider.hasKey && !provider.keyError) colors.inkMuted else colors.signal,
         )
+        // A model id is as long as the vendor makes it, so the row grows instead of cutting it.
         Text(
             text = provider.modelId,
             style = type.monoMeta,
             color = colors.inkMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -284,7 +284,6 @@ private fun ActiveBadge() {
         Text(
             text = stringResource(R.string.ai_settings_active),
             style = Clockwise.type.label,
-            maxLines = 1,
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
         )
     }
@@ -460,8 +459,6 @@ private fun AiProviderDetail(
                                 text = provider.modelId,
                                 style = type.monoSmall,
                                 color = colors.ink,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                             contextLabel(provider)?.let { label ->
                                 Text(text = label, style = type.monoMeta, color = colors.inkMuted)
@@ -607,7 +604,6 @@ private fun AiProviderDetail(
                     SettingsTextRow(
                         label = stringResource(R.string.ai_settings_endpoint),
                         value = provider.preset.baseUrl,
-                        maxLines = 2,
                     )
                 }
             }
@@ -698,7 +694,14 @@ private fun SettingsRow(
             modifier = Modifier.weight(1f),
         )
         Spacer(modifier = Modifier.width(12.dp))
-        value()
+        // The value keeps half the row and wraps inside it, so neither the label nor the value can
+        // starve the other at a large text size.
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            value()
+        }
         trailing?.invoke()
     }
 }
@@ -708,7 +711,6 @@ private fun SettingsTextRow(
     label: String,
     value: String,
     modifier: Modifier = Modifier,
-    maxLines: Int = 1,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -717,8 +719,6 @@ private fun SettingsTextRow(
             text = value,
             style = type.monoMeta,
             color = colors.inkMuted,
-            maxLines = maxLines,
-            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -733,18 +733,30 @@ private fun ConfirmSheet(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // Bounded by the window and aware of the keyboard: the two verbs stay at the sheet's foot
+        // and only the text above them scrolls.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .heightIn(max = sheetMaxHeight)
                 .padding(start = SheetInset, end = SheetInset, top = 4.dp, bottom = SheetInset),
         ) {
-            Text(text = title, style = type.title, color = colors.ink)
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(text = body, style = type.body, color = colors.inkMuted)
-            Spacer(modifier = Modifier.height(16.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(text = title, style = type.title, color = colors.ink)
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(text = body, style = type.body, color = colors.inkMuted)
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -780,11 +792,15 @@ private fun ModelPickerDialog(
             }
         }
     }
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // Bounded by the window and aware of the keyboard: only the model list gives up height, so
+        // the manual entry and the way out stay above the keys while the reader searches.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .imePadding(),
+                .imePadding()
+                .heightIn(max = sheetMaxHeight),
         ) {
             Row(
                 modifier = Modifier
@@ -857,6 +873,7 @@ private fun ModelPickerDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .weight(1f, fill = false)
                         .heightIn(max = 340.dp),
                 ) {
                     items(filtered, key = { it.id }) { model ->
@@ -919,15 +936,11 @@ private fun ModelRow(
                 text = model.name,
                 style = type.body,
                 color = colors.ink,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = model.id,
                 style = type.monoMeta,
                 color = colors.inkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             model.contextLength?.let { length ->
                 Text(
@@ -960,29 +973,40 @@ private fun ManualModelDialog(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     var value by remember { mutableStateOf(initial) }
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // The field scrolls and the verbs do not: on a short window the pair at the foot is still
+        // above the keyboard the field opens.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .imePadding()
+                .heightIn(max = sheetMaxHeight)
                 .padding(start = SheetInset, end = SheetInset, top = 4.dp, bottom = SheetInset),
         ) {
-            Text(
-                text = stringResource(R.string.ai_settings_model_manual),
-                style = type.title,
-                color = colors.ink,
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-            SheetTextField(
-                value = value,
-                onValueChange = { value = it },
-                label = stringResource(R.string.ai_settings_model_manual_hint),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(16.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(
+                    text = stringResource(R.string.ai_settings_model_manual),
+                    style = type.title,
+                    color = colors.ink,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+                SheetTextField(
+                    value = value,
+                    onValueChange = { value = it },
+                    label = stringResource(R.string.ai_settings_model_manual_hint),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

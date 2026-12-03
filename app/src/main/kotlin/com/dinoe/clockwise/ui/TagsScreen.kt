@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -45,6 +46,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseAddFab
+import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
 import com.dinoe.clockwise.ui.design.ClockwiseTextField
 import com.dinoe.clockwise.ui.design.ClockwiseBottomSheet
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
@@ -68,51 +71,55 @@ fun TagsScreen(viewModel: TagsViewModel = viewModel()) {
 
     val colors = Clockwise.colors
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(colors.paper),
-    ) {
-        ClockwiseScreenHeader(
-            title = stringResource(R.string.tags_title),
-            overline = if (tags.isEmpty()) {
-                null
-            } else {
-                pluralStringResource(R.plurals.tag_ui_count, tags.size, tags.size)
-            },
-            actions = {
-                IconButton(onClick = { showAddDialog = true }) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = stringResource(R.string.add_tag),
-                        tint = colors.ink,
-                    )
-                }
-            },
-        )
-        if (tags.isEmpty()) {
-            EmptyNotice(
-                title = stringResource(R.string.tag_empty),
-                body = stringResource(R.string.tag_ui_empty_body),
-                modifier = Modifier.padding(top = 24.dp),
-                actionLabel = stringResource(R.string.add_tag),
-                onAction = { showAddDialog = true },
+    // The content area already stops above the bottom tab bar, so the FAB sits in its corner
+    // without measuring the bar; the list pads its end so the button never covers the last row.
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.paper),
+        ) {
+            ClockwiseScreenHeader(
+                title = stringResource(R.string.tags_title),
+                overline = if (tags.isEmpty()) {
+                    null
+                } else {
+                    pluralStringResource(R.plurals.tag_ui_count, tags.size, tags.size)
+                },
             )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                itemsIndexed(tags, key = { _, tag -> tag.id }) { _, tag ->
-                    TagRow(
-                        tag = tag,
-                        onEdit = { tagToEdit = tag },
-                        onDeleteRequested = { tagToDelete = tag },
-                    )
+            if (tags.isEmpty()) {
+                EmptyNotice(
+                    title = stringResource(R.string.tag_empty),
+                    body = stringResource(R.string.tag_ui_empty_body),
+                    modifier = Modifier.padding(top = 24.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = ClockwiseAddFabContentClearance,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    itemsIndexed(tags, key = { _, tag -> tag.id }) { _, tag ->
+                        TagRow(
+                            tag = tag,
+                            onEdit = { tagToEdit = tag },
+                            onDeleteRequested = { tagToDelete = tag },
+                        )
+                    }
                 }
             }
         }
+        ClockwiseAddFab(
+            contentDescription = stringResource(R.string.add_tag),
+            onClick = { showAddDialog = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp),
+        )
     }
 
     if (showAddDialog) {
@@ -136,6 +143,11 @@ fun TagsScreen(viewModel: TagsViewModel = viewModel()) {
             initialName = tag.name,
             initialColor = tag.color,
             onDismiss = { tagToEdit = null },
+            // Deleting from the editor asks first, in the sheet the long press already uses.
+            onDeleteRequested = {
+                tagToEdit = null
+                tagToDelete = tag
+            },
             onSave = { name, color, onResult ->
                 viewModel.renameTag(tag, name, color) { success ->
                     onResult(success)
@@ -205,6 +217,10 @@ private fun TagRow(
     }
 }
 
+/**
+ * The tag editor. [onDeleteRequested] is what separates it from the add dialog: a tag that exists
+ * can be deleted from where it is edited, while a tag being written cannot.
+ */
 @Composable
 private fun TagDialog(
     title: String,
@@ -212,6 +228,7 @@ private fun TagDialog(
     initialColor: Int,
     onDismiss: () -> Unit,
     onSave: (String, Int, (Boolean) -> Unit) -> Unit,
+    onDeleteRequested: (() -> Unit)? = null,
 ) {
     var name by rememberSaveable(initialName) { mutableStateOf(initialName) }
     var color by rememberSaveable(initialColor) { mutableIntStateOf(initialColor) }
@@ -219,40 +236,51 @@ private fun TagDialog(
 
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
 
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // Bounded by the window and aware of the keyboard, so the buttons stay where the thumb is
+        // and only the name field and the palette scroll.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .heightIn(max = sheetMaxHeight)
                 .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(text = title, style = type.title, color = colors.ink)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ClockwiseTextField(
-                    value = name,
-                    onValueChange = {
-                        name = it
-                        showDuplicateError = false
-                    },
-                    label = stringResource(R.string.tag_name_label),
-                    singleLine = true,
-                    isError = showDuplicateError,
-                )
-                if (showDuplicateError) {
-                    Text(
-                        text = stringResource(R.string.tag_duplicate_name),
-                        color = colors.signal,
-                        style = type.bodySmall,
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ClockwiseTextField(
+                        value = name,
+                        onValueChange = {
+                            name = it
+                            showDuplicateError = false
+                        },
+                        label = stringResource(R.string.tag_name_label),
+                        singleLine = true,
+                        isError = showDuplicateError,
                     )
+                    if (showDuplicateError) {
+                        Text(
+                            text = stringResource(R.string.tag_duplicate_name),
+                            color = colors.signal,
+                            style = type.bodySmall,
+                        )
+                    }
                 }
+                TagColorPicker(
+                    selectedColor = color,
+                    onColorSelected = { color = it },
+                )
             }
-            TagColorPicker(
-                selectedColor = color,
-                onColorSelected = { color = it },
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -274,6 +302,14 @@ private fun TagDialog(
                     enabled = name.isNotBlank(),
                 )
             }
+            // On its own line, full width: a destructive verb is never the narrow third of a row.
+            if (onDeleteRequested != null) {
+                DangerButton(
+                    text = stringResource(R.string.delete),
+                    onClick = onDeleteRequested,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -286,10 +322,13 @@ private fun TagDeleteDialog(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     ClockwiseBottomSheet(onDismiss = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .heightIn(max = sheetMaxHeight)
                 .navigationBarsPadding()
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),

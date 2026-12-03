@@ -22,6 +22,14 @@ data class ClockwiseColors(
     val sheet: Color,
     val ink: Color,
     val inkMuted: Color,
+
+    /**
+     * De-emphasised text: out-of-month days, disabled labels, the wheel's neighbouring values.
+     *
+     * It is still text, so its floor is 4.5:1 against [paper] and [surfaceLow] (and it clears it
+     * against [surfaceContainer] too): faded must not mean invisible. Every palette keeps it a
+     * visible step quieter than [inkMuted], and no second, paler role is introduced beside it.
+     */
     val inkFaint: Color,
     val rule: Color,
     val ruleStrong: Color,
@@ -43,7 +51,7 @@ val EnamelLight = ClockwiseColors(
     sheet = Color(0xFFFBFCFA),
     ink = Color(0xFF101B17),
     inkMuted = Color(0xFF4E5C56),
-    inkFaint = Color(0xFF7A857F),
+    inkFaint = Color(0xFF636B67),
     rule = Color(0xFFD6DDD7),
     ruleStrong = Color(0xFF93A09A),
     signal = Color(0xFFC13B21),
@@ -64,7 +72,7 @@ val GraphiteNight = ClockwiseColors(
     sheet = Color(0xFF1E2523),
     ink = Color(0xFFE7ECE8),
     inkMuted = Color(0xFF9BA6A1),
-    inkFaint = Color(0xFF74807A),
+    inkFaint = Color(0xFF838E88),
     rule = Color(0xFF333B37),
     ruleStrong = Color(0xFF4F5A55),
     signal = Color(0xFFFF7357),
@@ -85,7 +93,7 @@ val GruvboxDial = ClockwiseColors(
     sheet = Color(0xFF2A2A2A),
     ink = Color(0xFFEBDBB2),
     inkMuted = Color(0xFFBDAE93),
-    inkFaint = Color(0xFF928374),
+    inkFaint = Color(0xFF9D9082),
     rule = Color(0xFF3C3836),
     ruleStrong = Color(0xFF504945),
     signal = Color(0xFFEA6962),

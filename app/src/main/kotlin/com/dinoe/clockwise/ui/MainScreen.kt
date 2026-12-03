@@ -1,15 +1,20 @@
 package com.dinoe.clockwise.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -33,8 +38,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.ui.design.Clockwise
@@ -51,6 +59,17 @@ internal enum class MainTab(val order: Int) {
 private const val TAB_TRANSITION_MILLIS = 220
 private const val TAB_FADE_OUT_MILLIS = 120
 
+/** The tab bar's own exit: quick enough to be out of the way before the keyboard settles. */
+private const val TAB_BAR_TRANSITION_MILLIS = 160
+
+/**
+ * What a tab label is given back on each side before the policy calls it clipped. The bar gives a
+ * label the width of its own cell, so this only covers the gap between the cell the policy is told
+ * about (the window's width share) and the one the bar really lays out (minus side system insets).
+ */
+private const val TAB_LABEL_SIDE_PADDING_DP = 2f
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(
     openEventId: Long? = null,
@@ -67,15 +86,36 @@ fun MainScreen(
         onOpenEventConsumed()
     }
 
+    // The keyboard has one owner: with the IME up the bar leaves the screen and stops reserving its
+    // height, and the screen that types (the AI composer) consumes the inset itself.
+    val keyboardLayout = decideKeyboardLayout(imeVisible = WindowInsets.isImeVisible)
+
     Scaffold(
         bottomBar = {
-            TabBar(selected = selectedTab, onSelect = { selectedTab = it })
+            AnimatedVisibility(
+                visible = keyboardLayout.tabBarVisible,
+                enter = slideInVertically(
+                    animationSpec = tween(TAB_BAR_TRANSITION_MILLIS),
+                    initialOffsetY = { height -> height },
+                ) + fadeIn(tween(TAB_BAR_TRANSITION_MILLIS)),
+                exit = slideOutVertically(
+                    animationSpec = tween(TAB_BAR_TRANSITION_MILLIS),
+                    targetOffsetY = { height -> height },
+                ) + fadeOut(tween(TAB_BAR_TRANSITION_MILLIS)),
+            ) {
+                TabBar(selected = selectedTab, onSelect = { selectedTab = it })
+            }
         },
         // Each tab screen owns its own window insets; only the bar is added here.
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         containerColor = Clockwise.colors.paper,
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
+        val contentModifier = if (keyboardLayout.shellPadsForTabBar) {
+            Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+        } else {
+            Modifier
+        }
+        Box(modifier = contentModifier) {
             AnimatedContent(
                 targetState = selectedTab,
                 modifier = Modifier
@@ -134,6 +174,7 @@ fun MainScreen(
 @Composable
 private fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
     val colors = Clockwise.colors
+    val labelMode = rememberTabLabelMode()
     NavigationBar(
         containerColor = colors.surfaceLow,
         contentColor = colors.ink,
@@ -145,14 +186,18 @@ private fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
                 selected = active,
                 onClick = { onSelect(tab) },
                 icon = { TabIcon(tab = tab, active = active) },
-                label = {
-                    Text(
-                        text = stringResource(tab.labelRes),
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1,
-                    )
+                label = if (labelMode == TabLabelMode.Labels) {
+                    {
+                        Text(
+                            text = stringResource(tab.labelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+                } else {
+                    null
                 },
-                alwaysShowLabel = true,
+                alwaysShowLabel = labelMode == TabLabelMode.Labels,
                 colors = NavigationBarItemDefaults.colors(
                     selectedIconColor = colors.ink,
                     selectedTextColor = colors.ink,
@@ -163,6 +208,32 @@ private fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
             )
         }
     }
+}
+
+/**
+ * Measures the five labels that will actually render, against the width one tab cell has, and lets
+ * the policy decide whether the bar keeps its words. A label that would not fit whole is dropped
+ * rather than clipped: at that text scale the word names nothing, and the icon still names the tab.
+ */
+@Composable
+private fun rememberTabLabelMode(): TabLabelMode {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val labels = MainTab.entries.map { stringResource(it.labelRes) }
+    // The bar divides the window evenly between its tabs, so a cell is one width-share wide.
+    val cellWidthDp = LocalConfiguration.current.screenWidthDp / MainTab.entries.size.toFloat()
+    val widestLabelWidthDp = remember(labels, labelStyle, measurer, density) {
+        val widestPx = labels.maxOf { label ->
+            measurer.measure(text = label, style = labelStyle).size.width
+        }
+        with(density) { widestPx.toDp().value }
+    }
+    return decideTabLabelMode(
+        cellWidthDp = cellWidthDp,
+        widestLabelWidthDp = widestLabelWidthDp,
+        horizontalPaddingDp = TAB_LABEL_SIDE_PADDING_DP,
+    )
 }
 
 @Composable

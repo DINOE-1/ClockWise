@@ -8,8 +8,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
@@ -255,19 +259,30 @@ private fun ImportConfirmSheet(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
     ClockwiseBottomSheet(onDismiss = onDismiss) {
+        // Bounded by the window and aware of the keyboard, so the two verbs stay where the thumb is
+        // and only the file's effect scrolls.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
+                .heightIn(max = sheetMaxHeight)
                 .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 24.dp),
         ) {
-            Text(text = title, style = type.title, color = colors.ink)
-            Text(
-                text = message,
-                style = type.body,
-                color = colors.inkMuted,
-                modifier = Modifier.padding(top = 8.dp),
-            )
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                Text(text = title, style = type.title, color = colors.ink)
+                Text(
+                    text = message,
+                    style = type.body,
+                    color = colors.inkMuted,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

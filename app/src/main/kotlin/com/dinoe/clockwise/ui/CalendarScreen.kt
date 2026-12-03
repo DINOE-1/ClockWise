@@ -5,9 +5,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -43,15 +45,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,9 +84,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -108,6 +113,8 @@ import com.dinoe.clockwise.data.EventDraftRules
 import com.dinoe.clockwise.data.RecurrenceRule
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseAddFab
+import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
 import com.dinoe.clockwise.ui.design.ClockwiseTextField
 import com.dinoe.clockwise.ui.design.ClockwiseBottomSheet
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
@@ -122,6 +129,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
 import java.time.format.FormatStyle
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -138,9 +146,41 @@ private val TimelineEndMargin = 20.dp
 
 /** The round selection behind the chosen day's numeral, and the height a grid row needs. */
 private val SelectedDayMarkSize = 36.dp
-private val SelectedDayMarkSizeCompact = 22.dp
+
+/** A day never draws smaller than this, whatever the month grid's height allows. */
 private val DayCellHeight = 48.dp
-private val DayCellHeightCompact = 32.dp
+
+/** The weekday header's own air, above and below the labels. */
+private val WeekdayHeaderTopPadding = 12.dp
+private val WeekdayHeaderBottomPadding = 6.dp
+
+/** The room the selected day's list keeps under the grid, in dp; below this the week takes over. */
+private const val SelectedDayFloorDp = 96f
+
+/**
+ * The screen header's real chrome, mirroring `ClockwiseScreenHeader`: 20 dp before the title, 6 dp
+ * after the actions, and one 48 dp control per action with 2 dp between them. The title can only
+ * know how much width it has by subtracting what the header spends on the rest.
+ */
+private val HeaderTitleStartPadding = 20.dp
+private val HeaderTitleEndPadding = 6.dp
+private val HeaderActionSize = 48.dp
+private val HeaderActionSpacing = 2.dp
+
+/** The control row's own margin and the gap between its two controls. */
+private val ControlRowPadding = 16.dp
+private val ControlRowGap = 12.dp
+
+/**
+ * The outlined pill's own chrome, mirroring `QuietButton`: 20 dp of padding each side and a 1 dp
+ * border, never narrower than Material's minimum button width.
+ */
+private val QuietPillHorizontalPadding = 20.dp
+private val QuietPillBorder = 1.dp
+
+/** The time picker's preferred slice of the day, and the chrome above and below it. */
+private val PickerTimelineHeight = 320.dp
+private val PickerChromeHeight = 200.dp
 
 @Composable
 fun CalendarScreen(
@@ -190,7 +230,6 @@ fun CalendarScreen(
         viewModel.consumeError()
     }
 
-    var showTimePicker by remember { mutableStateOf(false) }
     var showAddDialog by remember { mutableStateOf(false) }
     var addDialogInitialTimes by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var eventToDelete by remember { mutableStateOf<Event?>(null) }
@@ -210,86 +249,93 @@ fun CalendarScreen(
         containerColor = Clockwise.colors.paper,
         // The header owns the status bar inset; the tab rail owns the bottom one.
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
+        // The app's single create verb: the form opens pre-filled, so adding an event needs a
+        // title and nothing else. Choosing a time on the day stays available inside the form.
+        floatingActionButton = {
+            ClockwiseAddFab(
+                contentDescription = stringResource(R.string.add_event),
+                onClick = {
+                    addDialogInitialTimes = defaultDraftTimes(snapInterval)
+                    showAddDialog = true
+                },
+            )
+        },
     ) { innerPadding ->
-        Column(
+        // The window, not the readable column below it, decides whether this is a landscape split:
+        // a wide, short window is landscape even when its content is held to 720 dp.
+        BoxWithConstraints(
             modifier = Modifier
                 .padding(innerPadding)
                 .fillMaxSize(),
         ) {
-            CalendarHeader(
-                displayedMonth = displayedMonth,
-                selectedDate = selectedDate,
-                viewMode = viewMode,
-                onViewModeChange = { viewModel.viewMode = it },
-                onPrevious = {
-                    if (viewMode == ViewMode.WEEK) {
-                        viewModel.showWeek(-1)
-                    } else {
-                        viewModel.showMonth(displayedMonth.minusMonths(1))
-                    }
-                },
-                onNext = {
-                    if (viewMode == ViewMode.WEEK) {
-                        viewModel.showWeek(1)
-                    } else {
-                        viewModel.showMonth(displayedMonth.plusMonths(1))
-                    }
-                },
-                onToday = viewModel::selectToday,
-                onAddEvent = { showTimePicker = true },
-            )
-            when (viewMode) {
-                ViewMode.MONTH -> MonthView(
-                    displayedMonth = displayedMonth,
-                    selectedDate = selectedDate,
-                    eventsByDay = eventsByDay,
-                    eventTags = eventTagMap,
-                    onDaySelected = viewModel::selectDate,
-                    onDayAddRequested = { date ->
-                        viewModel.selectDate(date)
-                        showTimePicker = true
-                    },
-                    onEditRequested = { eventToEdit = it },
-                    onDeleteRequested = { eventToDelete = it },
-                    modifier = Modifier.weight(1f),
-                )
+            val landscape = maxWidth > maxHeight
+            val contentWidth = constrainedContentWidthDp(maxWidth.value).dp
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = contentWidth)
+                        .fillMaxHeight(),
+                ) {
+                    CalendarHeader(
+                        displayedMonth = displayedMonth,
+                        selectedDate = selectedDate,
+                        viewMode = viewMode,
+                        onViewModeChange = { viewModel.viewMode = it },
+                        onPrevious = {
+                            if (viewMode == ViewMode.WEEK) {
+                                viewModel.showWeek(-1)
+                            } else {
+                                viewModel.showMonth(displayedMonth.minusMonths(1))
+                            }
+                        },
+                        onNext = {
+                            if (viewMode == ViewMode.WEEK) {
+                                viewModel.showWeek(1)
+                            } else {
+                                viewModel.showMonth(displayedMonth.plusMonths(1))
+                            }
+                        },
+                        onToday = viewModel::selectToday,
+                    )
+                    when (viewMode) {
+                        ViewMode.MONTH -> MonthView(
+                            displayedMonth = displayedMonth,
+                            selectedDate = selectedDate,
+                            eventsByDay = eventsByDay,
+                            eventTags = eventTagMap,
+                            landscape = landscape,
+                            onDaySelected = viewModel::selectDate,
+                            onEditRequested = { eventToEdit = it },
+                            onDeleteRequested = { eventToDelete = it },
+                            modifier = Modifier.weight(1f),
+                        )
 
-                ViewMode.WEEK -> WeekView(
-                    selectedDate = selectedDate,
-                    eventsByDay = eventsByDay,
-                    eventTags = eventTagMap,
-                    onDayOpened = { date ->
-                        viewModel.selectDate(date)
-                        viewModel.viewMode = ViewMode.DAY
-                    },
-                    onEditRequested = { eventToEdit = it },
-                    onDeleteRequested = { eventToDelete = it },
-                    modifier = Modifier.weight(1f),
-                )
+                        ViewMode.WEEK -> WeekView(
+                            selectedDate = selectedDate,
+                            eventsByDay = eventsByDay,
+                            eventTags = eventTagMap,
+                            onDayOpened = { date ->
+                                viewModel.selectDate(date)
+                                viewModel.viewMode = ViewMode.DAY
+                            },
+                            onEditRequested = { eventToEdit = it },
+                            onDeleteRequested = { eventToDelete = it },
+                            modifier = Modifier.weight(1f),
+                        )
 
-                ViewMode.DAY -> DayTimelineView(
-                    date = selectedDate,
-                    events = selectedDayEvents,
-                    eventTags = eventTagMap,
-                    modifier = Modifier.weight(1f),
-                )
+                        ViewMode.DAY -> DayTimelineView(
+                            date = selectedDate,
+                            events = selectedDayEvents,
+                            eventTags = eventTagMap,
+                            snapMinutes = snapInterval,
+                            onEditRequested = { eventToEdit = it },
+                            onDeleteRequested = { eventToDelete = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
-    }
-
-    if (showTimePicker) {
-        TimeRangePickerDialog(
-            date = selectedDate,
-            events = selectedDayEvents,
-            eventTags = eventTagMap,
-            snapMinutes = snapInterval,
-            onDismiss = { showTimePicker = false },
-            onConfirm = { start, end ->
-                showTimePicker = false
-                addDialogInitialTimes = start to end
-                showAddDialog = true
-            },
-        )
     }
 
     if (showAddDialog) {
@@ -297,6 +343,9 @@ fun CalendarScreen(
             date = selectedDate,
             allTags = allTags,
             timePickerStyle = timePickerStyle,
+            snapMinutes = snapInterval,
+            dayEvents = selectedDayEvents,
+            eventTags = eventTagMap,
             initialStartSeconds = addDialogInitialTimes?.first,
             initialEndSeconds = addDialogInitialTimes?.second,
             onDismiss = {
@@ -333,6 +382,12 @@ fun CalendarScreen(
             initialTags = eventTagMap[event.id].orEmpty(),
             initialWithAlarm = alarms.any { it.eventId == event.id },
             onDismiss = { eventToEdit = null },
+            // Deleting from the editor goes through the same sheet the long press opens, so the
+            // series scope and the linked alarm are still the reader's to choose.
+            onDeleteRequested = {
+                eventToEdit = null
+                eventToDelete = event
+            },
             onSave = { title, note, date, start, end, endDayOffset, allDay, withAlarm,
                 reminderMinutes, tags, scope ->
                 viewModel.updateEventScoped(
@@ -453,8 +508,13 @@ fun CalendarScreen(
 
 /**
  * The visible range is the hero: the month in the month view, the week's dates in the week view,
- * set in the display face with its navigation on the same line. Beneath them the control row: a
- * filled add action, the 月 / 週 / 日 segmented switch and today, on the page margin.
+ * set in the display face with its navigation on the same line. Beneath them the control row: the
+ * 月 / 週 / 日 segmented switch and, while the window has room for it, today. Creating an event is
+ * the screen's floating action button, so the header and the control row carry no add action.
+ *
+ * Both choices are measured against the strings this locale will actually print. The title steps
+ * down one type size before it is allowed to ellipsize, and "today" leaves the control row for the
+ * header the moment the three segment labels would otherwise be crushed.
  */
 @Composable
 private fun CalendarHeader(
@@ -465,11 +525,11 @@ private fun CalendarHeader(
     onPrevious: () -> Unit,
     onNext: () -> Unit,
     onToday: () -> Unit,
-    onAddEvent: () -> Unit,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
     val isWeek = viewMode == ViewMode.WEEK
+    val layoutDirection = LocalLayoutDirection.current
     // Neither title repeats the year: the overline's selected day already carries it.
     val monthFormatter = rememberDatePatternFormatter("MMMM")
     val weekDayFormatter = rememberDatePatternFormatter("MMMd")
@@ -483,86 +543,157 @@ private fun CalendarHeader(
         displayedMonth.format(monthFormatter)
     }
 
-    ClockwiseScreenHeader(
-        title = title,
-        overline = selectedDate.format(dayFormatter),
-        // A date range is longer than a month name, so the week states itself one size down.
-        titleStyle = if (isWeek) type.headline else type.display,
-        actions = {
-            IconButton(onClick = onPrevious) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = stringResource(
-                        if (isWeek) R.string.prev_week else R.string.prev_month,
-                    ),
-                    tint = colors.ink,
-                )
-            }
-            IconButton(onClick = onNext) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = stringResource(
-                        if (isWeek) R.string.next_week else R.string.next_month,
-                    ),
-                    tint = colors.ink,
-                )
-            }
-        },
+    // The title's two candidate sizes. A date range is longer than a month name, so the week
+    // already states itself one size down, and its own step is the next declared one below.
+    val normalTitleStyle = if (isWeek) type.headline else type.display
+    val reducedTitleStyle = if (isWeek) MaterialTheme.typography.titleLarge else type.headline
+    val normalTitleWidthDp = rememberTextWidthDp(title, normalTitleStyle)
+    val reducedTitleWidthDp = rememberTextWidthDp(title, reducedTitleStyle)
+
+    // The control row's budget, in the style the segments and the pill actually print.
+    val segmentStyle = MaterialTheme.typography.labelLarge
+    val segmentContentPaddingDp = SegmentedButtonDefaults.ContentPadding
+        .calculateLeftPadding(layoutDirection).value
+    val segmentLabelWidthsDp = listOf(
+        rememberTextWidthDp(stringResource(R.string.view_mode_month), segmentStyle),
+        rememberTextWidthDp(stringResource(R.string.view_mode_week), segmentStyle),
+        rememberTextWidthDp(stringResource(R.string.view_mode_day), segmentStyle),
     )
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FilledIconButton(
-            onClick = onAddEvent,
-            modifier = Modifier.size(48.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Add,
-                contentDescription = stringResource(R.string.add_event),
-            )
-        }
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
-            SegmentedButton(
-                selected = viewMode == ViewMode.MONTH,
-                onClick = { onViewModeChange(ViewMode.MONTH) },
-                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
-            ) {
-                Text(stringResource(R.string.view_mode_month))
-            }
-            SegmentedButton(
-                selected = isWeek,
-                onClick = { onViewModeChange(ViewMode.WEEK) },
-                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
-            ) {
-                Text(stringResource(R.string.view_mode_week))
-            }
-            SegmentedButton(
-                selected = viewMode == ViewMode.DAY,
-                onClick = { onViewModeChange(ViewMode.DAY) },
-                shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
-            ) {
-                Text(stringResource(R.string.view_mode_day))
-            }
-        }
-        QuietButton(
-            text = stringResource(R.string.today),
-            onClick = onToday,
+    val todayLabel = stringResource(R.string.today)
+    val todayLabelWidthDp = rememberTextWidthDp(todayLabel, segmentStyle)
+    val todayWidthDp = max(
+        ButtonDefaults.MinWidth.value,
+        todayLabelWidthDp + 2f * (QuietPillHorizontalPadding + QuietPillBorder).value,
+    )
+
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val arrangement = decideControlRowArrangement(
+            // The segments and "today" share what the row's margin and the single gap between
+            // them leave; the policy subtracts the gaps between the controls itself. The add
+            // action is the screen's floating button, so the row reserves no trailing square and
+            // leaves no empty slot for one.
+            availableWidthDp = (
+                maxWidth - ControlRowPadding * 2 - ControlRowGap
+                ).value,
+            segmentLabelWidthsDp = segmentLabelWidthsDp,
+            todayWidthDp = todayWidthDp,
+            segmentHorizontalPaddingDp = segmentContentPaddingDp,
+            spacingDp = ControlRowGap.value,
         )
+        val headerActionCount = if (arrangement == ControlRowArrangement.TodayInHeader) 3 else 2
+        val titleAvailableWidthDp = (
+            maxWidth - HeaderTitleStartPadding - HeaderTitleEndPadding -
+                HeaderActionSize * headerActionCount -
+                HeaderActionSpacing * (headerActionCount - 1)
+            ).value
+        val titleStyle = when (
+            decideTitleScale(titleAvailableWidthDp, normalTitleWidthDp, reducedTitleWidthDp)
+        ) {
+            TitleScaleStep.Normal -> normalTitleStyle
+            TitleScaleStep.Reduced -> reducedTitleStyle
+        }
+        Column {
+            ClockwiseScreenHeader(
+                title = title,
+                overline = selectedDate.format(dayFormatter),
+                titleStyle = titleStyle,
+                actions = {
+                    // "today" out of the control row leaves the segments the room their labels
+                    // need; it is not lost, it moves within thumb reach of the same header.
+                    if (arrangement == ControlRowArrangement.TodayInHeader) {
+                        IconButton(onClick = onToday) {
+                            Icon(
+                                imageVector = Icons.Filled.DateRange,
+                                contentDescription = todayLabel,
+                                tint = colors.ink,
+                            )
+                        }
+                    }
+                    IconButton(onClick = onPrevious) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                            contentDescription = stringResource(
+                                if (isWeek) R.string.prev_week else R.string.prev_month,
+                            ),
+                            tint = colors.ink,
+                        )
+                    }
+                    IconButton(onClick = onNext) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = stringResource(
+                                if (isWeek) R.string.next_week else R.string.next_month,
+                            ),
+                            tint = colors.ink,
+                        )
+                    }
+                },
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = ControlRowPadding,
+                        top = 4.dp,
+                        end = ControlRowPadding,
+                        bottom = 8.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(ControlRowGap),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                    SegmentedButton(
+                        selected = viewMode == ViewMode.MONTH,
+                        onClick = { onViewModeChange(ViewMode.MONTH) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 3),
+                    ) {
+                        Text(stringResource(R.string.view_mode_month))
+                    }
+                    SegmentedButton(
+                        selected = isWeek,
+                        onClick = { onViewModeChange(ViewMode.WEEK) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 3),
+                    ) {
+                        Text(stringResource(R.string.view_mode_week))
+                    }
+                    SegmentedButton(
+                        selected = viewMode == ViewMode.DAY,
+                        onClick = { onViewModeChange(ViewMode.DAY) },
+                        shape = SegmentedButtonDefaults.itemShape(index = 2, count = 3),
+                    ) {
+                        Text(stringResource(R.string.view_mode_day))
+                    }
+                }
+                if (arrangement == ControlRowArrangement.SingleLine) {
+                    QuietButton(
+                        text = todayLabel,
+                        onClick = onToday,
+                    )
+                }
+            }
+        }
     }
 }
 
+/** The width a string takes at [style] under the current font scale and density, in dp. */
+@Composable
+private fun rememberTextWidthDp(text: String, style: TextStyle): Float {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    return remember(text, style, measurer, density) {
+        with(density) { measurer.measure(text, style).size.width.toDp().value }
+    }
+}
+
+/** The month grid: full-size days, scrolling only when the window has less to give. */
 @Composable
 private fun MonthView(
     displayedMonth: YearMonth,
     selectedDate: LocalDate,
     eventsByDay: Map<Long, List<Event>>,
     eventTags: Map<Long, List<Tag>>,
+    landscape: Boolean,
     onDaySelected: (LocalDate) -> Unit,
-    onDayAddRequested: (LocalDate) -> Unit,
     onEditRequested: (Event) -> Unit,
     onDeleteRequested: (Event) -> Unit,
     modifier: Modifier = Modifier,
@@ -572,27 +703,47 @@ private fun MonthView(
     val gridStart = LocalDate.ofEpochDay(gridRange.first)
     val weekRows = ((gridRange.last - gridRange.first + 1) / 7).toInt()
     val dayEvents = eventsByDay[selectedDate.toEpochDay()].orEmpty()
+    val weekdayHeaderHeight = rememberWeekdayHeaderHeight()
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        // Landscape phones have too little height for square cells plus the day list. Split the
-        // month and the selected day into panes instead of squeezing both into one column.
-        if (maxWidth > maxHeight) {
+        // The header and the control row are above this view, so the whole of maxHeight is the
+        // grid, the weekday header and the selected day's list together.
+        val metrics = decideMonthGridMetrics(
+            availableHeightDp = maxHeight.value,
+            chromeHeightDp = 0f,
+            weekdayHeaderHeightDp = weekdayHeaderHeight.value,
+            weekRows = weekRows,
+            selectedDayFloorDp = SelectedDayFloorDp,
+        )
+        // The month stays the month the reader chose, at the full-size day a thumb can hit: when
+        // that grid would eat the list under it, the grid scrolls and the two share the height.
+        val gridHeightDp = weekRows * DayCellHeight.value + weekdayHeaderHeight.value
+        val gridScrolls = gridHeightDp > maxHeight.value - SelectedDayFloorDp
+        if (landscape) {
+            // Landscape phones have too little height for square cells plus the day list. Split the
+            // month and the selected day into panes instead of squeezing both into one column.
             Row(modifier = Modifier.fillMaxSize()) {
-                Column(modifier = Modifier.weight(1.25f).fillMaxHeight()) {
-                    WeekdayHeader()
-                    MonthGrid(
-                        gridStart = gridStart,
-                        displayedMonth = displayedMonth,
-                        selectedDate = selectedDate,
-                        today = today,
-                        eventsByDay = eventsByDay,
-                        weekRows = weekRows,
-                        fillHeight = true,
-                        compact = true,
-                        onDaySelected = onDaySelected,
-                        onDayAddRequested = onDayAddRequested,
-                        modifier = Modifier.weight(1f),
-                    )
+                // The grid is measured against the pane it sits in, not the whole window: seven
+                // full-size days are what the margin has to leave room for.
+                BoxWithConstraints(modifier = Modifier.weight(1.25f).fillMaxHeight()) {
+                    val gridPadding = monthGridHorizontalPaddingDp(maxWidth.value).dp
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        WeekdayHeader(horizontalPadding = gridPadding)
+                        MonthGrid(
+                            gridStart = gridStart,
+                            displayedMonth = displayedMonth,
+                            selectedDate = selectedDate,
+                            today = today,
+                            eventsByDay = eventsByDay,
+                            weekRows = weekRows,
+                            // A rotated phone keeps the full-size day: the pane scrolls instead.
+                            cellHeight = maxOf(metrics.cellHeightDp, DayCellHeight.value).dp,
+                            horizontalPadding = gridPadding,
+                            scrollable = true,
+                            onDaySelected = onDaySelected,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.width(16.dp))
                 SelectedDayEvents(
@@ -601,15 +752,15 @@ private fun MonthView(
                     eventTags = eventTags,
                     onEditRequested = onEditRequested,
                     onDeleteRequested = onDeleteRequested,
-                    onAddRequested = { onDayAddRequested(selectedDate) },
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight(),
                 )
             }
         } else {
+            val gridPadding = monthGridHorizontalPaddingDp(maxWidth.value).dp
             Column(modifier = Modifier.fillMaxSize()) {
-                WeekdayHeader()
+                WeekdayHeader(horizontalPadding = gridPadding)
                 MonthGrid(
                     gridStart = gridStart,
                     displayedMonth = displayedMonth,
@@ -617,10 +768,13 @@ private fun MonthView(
                     today = today,
                     eventsByDay = eventsByDay,
                     weekRows = weekRows,
-                    fillHeight = false,
-                    compact = false,
+                    cellHeight = maxOf(metrics.cellHeightDp, DayCellHeight.value).dp,
+                    horizontalPadding = gridPadding,
+                    scrollable = gridScrolls,
                     onDaySelected = onDaySelected,
-                    onDayAddRequested = onDayAddRequested,
+                    // A scrolling grid takes its half of the screen; the weekday header stays
+                    // above it, where it names the columns on every row.
+                    modifier = if (gridScrolls) Modifier.weight(1f) else Modifier,
                 )
                 SelectedDayEvents(
                     date = selectedDate,
@@ -628,7 +782,6 @@ private fun MonthView(
                     eventTags = eventTags,
                     onEditRequested = onEditRequested,
                     onDeleteRequested = onDeleteRequested,
-                    onAddRequested = { onDayAddRequested(selectedDate) },
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -636,15 +789,39 @@ private fun MonthView(
     }
 }
 
+/**
+ * The weekday header's real height: the air above and below it plus the line this locale's labels
+ * take, so the grid's height budget spends nothing on a guess.
+ */
 @Composable
-private fun WeekdayHeader() {
+private fun rememberWeekdayHeaderHeight(): Dp {
+    val style = Clockwise.type.label
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val weekdayLabels = rememberWeekdayLabels()
+    return remember(style, measurer, density, weekdayLabels) {
+        val labelHeightPx = measurer.measure(weekdayLabels.joinToString(" "), style).size.height
+        with(density) {
+            (labelHeightPx +
+                (WeekdayHeaderTopPadding + WeekdayHeaderBottomPadding).roundToPx()).toDp()
+        }
+    }
+}
+
+@Composable
+private fun WeekdayHeader(horizontalPadding: Dp) {
     val colors = Clockwise.colors
     val type = Clockwise.type
     val weekdayLabels = rememberWeekdayLabels()
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+            .padding(
+                start = horizontalPadding,
+                end = horizontalPadding,
+                top = WeekdayHeaderTopPadding,
+                bottom = WeekdayHeaderBottomPadding,
+            ),
     ) {
         weekdayLabels.forEach { label ->
             Text(
@@ -660,34 +837,31 @@ private fun WeekdayHeader() {
 }
 
 @Composable
-private fun ColumnScope.MonthGrid(
+private fun MonthGrid(
     gridStart: LocalDate,
     displayedMonth: YearMonth,
     selectedDate: LocalDate,
     today: LocalDate,
     eventsByDay: Map<Long, List<Event>>,
     weekRows: Int,
-    fillHeight: Boolean,
-    compact: Boolean,
+    cellHeight: Dp,
+    horizontalPadding: Dp,
+    scrollable: Boolean,
     onDaySelected: (LocalDate) -> Unit,
-    onDayAddRequested: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scrollState = rememberScrollState()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            // A grid whose rows will not all fit scrolls rather than shrinking a day below the
+            // floor: a rotated phone and a window too short for six full rows both reach every
+            // week this way, and the weekday header above it names the columns throughout.
+            .then(if (scrollable) Modifier.verticalScroll(scrollState) else Modifier)
+            .padding(horizontal = horizontalPadding),
     ) {
         for (row in 0 until weekRows) {
-            Row(
-                modifier = if (fillHeight) {
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                } else {
-                    Modifier.fillMaxWidth()
-                },
-            ) {
+            Row(modifier = Modifier.fillMaxWidth()) {
                 for (column in 0 until 7) {
                     val date = gridStart.plusDays((row * 7 + column).toLong())
                     DayCell(
@@ -697,12 +871,8 @@ private fun ColumnScope.MonthGrid(
                         isToday = date == today,
                         hasEvent = eventsByDay.containsKey(date.toEpochDay()),
                         onClick = { onDaySelected(date) },
-                        onDoubleClick = { onDayAddRequested(date) },
-                        square = !fillHeight,
-                        compact = compact,
-                        modifier = Modifier
-                            .weight(1f)
-                            .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier),
+                        cellHeight = cellHeight,
+                        modifier = Modifier.weight(1f),
                     )
                 }
             }
@@ -717,32 +887,45 @@ private fun SelectedDayEvents(
     eventTags: Map<Long, List<Tag>>,
     onEditRequested: (Event) -> Unit,
     onDeleteRequested: (Event) -> Unit,
-    onAddRequested: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dayFormatter = rememberDatePatternFormatter("MMMdEEEE")
     val timeGutter = rememberEventTimeGutter(events)
+    val emptyDay = events.isEmpty()
     Column(modifier = modifier.fillMaxWidth()) {
-        SectionLabel(
-            text = date.format(dayFormatter),
-            meta = if (events.isEmpty()) {
-                null
-            } else {
-                pluralStringResource(R.plurals.day_event_count, events.size, events.size)
-            },
-        )
-        if (events.isEmpty()) {
-            EmptyNotice(
-                title = stringResource(R.string.empty_day),
-                body = stringResource(R.string.cal_empty_day_body),
-                actionLabel = stringResource(R.string.add_event),
-                onAction = onAddRequested,
-                modifier = Modifier.padding(horizontal = 12.dp),
+        // On an empty day the header above already names the date; repeating it here would only
+        // spend height the notice needs at the largest text scale.
+        if (!emptyDay) {
+            SectionLabel(
+                text = date.format(dayFormatter),
+                meta = pluralStringResource(R.plurals.day_event_count, events.size, events.size),
             )
+        }
+        if (emptyDay) {
+            // The notice is the whole content of this pane — a sentence, no action: the screen's
+            // floating button is the one way to add an event. It takes the pane's height and
+            // scrolls if the reader's text size makes it taller.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.Center,
+            ) {
+                EmptyNotice(
+                    title = stringResource(R.string.empty_day),
+                    body = stringResource(R.string.cal_empty_day_body),
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                )
+            }
         } else {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                // The floating button sits over the last row's corner, so the list ends above it.
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    bottom = ClockwiseAddFabContentClearance,
+                ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(events, key = { it.id }) { event ->
@@ -767,10 +950,8 @@ private fun DayCell(
     isToday: Boolean,
     hasEvent: Boolean,
     onClick: () -> Unit,
-    onDoubleClick: () -> Unit,
+    cellHeight: Dp,
     modifier: Modifier = Modifier,
-    square: Boolean = true,
-    compact: Boolean = false,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -780,9 +961,7 @@ private fun DayCell(
         !inDisplayedMonth -> colors.inkFaint
         else -> colors.ink
     }
-    val markSize = if (compact) SelectedDayMarkSizeCompact else SelectedDayMarkSize
-    val cellHeight = if (compact) DayCellHeightCompact else DayCellHeight
-    val markerSize = if (compact) 3.dp else 4.dp
+    val markerSize = 4.dp
     val fullDateFormatter = rememberLocalizedDateFormatter(FormatStyle.FULL)
     val selectedLabel = stringResource(R.string.day_cell_selected)
     val todayLabel = stringResource(R.string.today)
@@ -810,38 +989,22 @@ private fun DayCell(
             append(", ").append(eventsLabel)
         }
     }
-    val currentOnClick by rememberUpdatedState(onClick)
-    val currentOnDoubleClick by rememberUpdatedState(onDoubleClick)
     Box(
         modifier = modifier
-            .then(if (square) Modifier.height(cellHeight) else Modifier)
-            .padding(if (compact) 1.dp else 2.dp)
+            // The grid sets the row's height, and it never asks for one below the touch floor:
+            // one height, so nothing later can silently overrule it.
+            .height(cellHeight.coerceAtLeast(TouchFloorDp.dp))
+            .padding(2.dp)
             .semantics(mergeDescendants = true) { contentDescription = description }
-            // clickable has no single-tap delay. Select immediately on the first pointer-down and
-            // detect the second tap ourselves, so a quick tap on another day cannot be reverted by
-            // a delayed click from the previously selected cell.
-            .pointerInput(date) {
-                var lastDownMillis = 0L
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (lastDownMillis != 0L &&
-                        down.uptimeMillis - lastDownMillis <= viewConfiguration.doubleTapTimeoutMillis
-                    ) {
-                        lastDownMillis = 0L
-                        currentOnDoubleClick()
-                    } else {
-                        lastDownMillis = down.uptimeMillis
-                        currentOnClick()
-                    }
-                }
-            }
+            // One tap selects the day. Adding an event is the screen's floating button, so the
+            // cell has no second gesture of its own.
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
                 modifier = Modifier
-                    .size(markSize)
+                    .size(SelectedDayMarkSize)
                     .clip(CircleShape)
                     .then(if (isSelected) Modifier.background(colors.wash) else Modifier),
                 contentAlignment = Alignment.Center,
@@ -855,7 +1018,7 @@ private fun DayCell(
             }
             Box(
                 modifier = Modifier
-                    .padding(top = if (compact) 1.dp else 2.dp)
+                    .padding(top = 2.dp)
                     .size(markerSize),
                 contentAlignment = Alignment.Center,
             ) {
@@ -877,6 +1040,9 @@ private fun DayTimelineView(
     date: LocalDate,
     events: List<Event>,
     eventTags: Map<Long, List<Tag>>,
+    snapMinutes: Int,
+    onEditRequested: (Event) -> Unit,
+    onDeleteRequested: (Event) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
@@ -896,16 +1062,22 @@ private fun DayTimelineView(
 
     Column(modifier = modifier.fillMaxSize()) {
         if (allDayEvents.isNotEmpty()) {
-            AllDayEventStrip(events = allDayEvents)
+            AllDayEventStrip(
+                events = allDayEvents,
+                onEditRequested = onEditRequested,
+                onDeleteRequested = onDeleteRequested,
+            )
         }
         TimelineContent(
             date = date,
             events = timedEvents,
             eventTags = eventTags,
-            snapMinutes = DEFAULT_SNAP_INTERVAL_MINUTES,
+            snapMinutes = snapMinutes,
             draftTimes = null,
             onDraftTimesChange = {},
             scrollState = scrollState,
+            onEditRequested = onEditRequested,
+            onDeleteRequested = onDeleteRequested,
             modifier = Modifier.weight(1f),
         )
     }
@@ -914,7 +1086,11 @@ private fun DayTimelineView(
 /** All-day entries are rounded pills above the hour grid. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AllDayEventStrip(events: List<Event>) {
+private fun AllDayEventStrip(
+    events: List<Event>,
+    onEditRequested: (Event) -> Unit,
+    onDeleteRequested: (Event) -> Unit,
+) {
     val colors = Clockwise.colors
     FlowRow(
         modifier = Modifier
@@ -933,11 +1109,18 @@ private fun AllDayEventStrip(events: List<Event>) {
                 text = event.title,
                 container = colors.surfaceLow,
                 textColor = colors.ink,
+                onClick = { onEditRequested(event) },
+                onLongClick = { onDeleteRequested(event) },
             )
         }
     }
 }
 
+/**
+ * An all-day entry. A pill that does something takes the touch floor even though its label is
+ * small; a pill that only states something stays at its drawn size.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun AllDayPill(
     text: String,
@@ -946,16 +1129,34 @@ internal fun AllDayPill(
     modifier: Modifier = Modifier,
     dense: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
+    val haptics = LocalHapticFeedback.current
+    val interactive = if (onClick != null || onLongClick != null) {
+        Modifier
+            .heightIn(min = TouchFloorDp.dp)
+            .combinedClickable(
+                onClick = onClick ?: {},
+                onLongClick = onLongClick?.let { longClick ->
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longClick()
+                    }
+                },
+            )
+    } else {
+        Modifier
+    }
     Box(
         modifier = modifier
             .clip(MaterialTheme.shapes.extraLarge)
             .background(container)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .then(interactive)
             .padding(
                 horizontal = if (dense) 8.dp else 12.dp,
                 vertical = if (dense) 4.dp else 6.dp,
             ),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
@@ -975,13 +1176,19 @@ private fun TimeRangePickerDialog(
     snapMinutes: Int,
     onDismiss: () -> Unit,
     onConfirm: (Int, Int) -> Unit,
+    initialTimes: Pair<Int, Int>? = null,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
     val density = LocalDensity.current
     val scrollState = rememberScrollState()
     val dayFormatter = rememberDatePatternFormatter("MMMdEEEE")
-    var draftTimes by remember { mutableStateOf(defaultDraftTimes(snapMinutes)) }
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
+    // Opening the picker from the form lands on the times the form already holds, not on the
+    // clock's idea of a sensible default.
+    var draftTimes by remember {
+        mutableStateOf(initialTimes ?: defaultDraftTimes(snapMinutes))
+    }
 
     LaunchedEffect(Unit) {
         val draftTop = with(density) { (PickerHourHeight * (draftTimes.first / 3_600f)).roundToPx() }
@@ -1016,9 +1223,11 @@ private fun TimeRangePickerDialog(
                 onDraftTimesChange = { draftTimes = it },
                 scrollState = scrollState,
                 hourHeight = PickerHourHeight,
+                // The preferred slice of the day, or what the window leaves once the sheet's own
+                // header and action row have taken their height.
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(320.dp),
+                    .height(pickerTimelineHeight(sheetMaxHeight)),
             )
             Spacer(modifier = Modifier.height(16.dp))
             Row(
@@ -1050,6 +1259,8 @@ private fun TimelineContent(
     scrollState: ScrollState,
     modifier: Modifier = Modifier,
     hourHeight: Dp = HourHeight,
+    onEditRequested: ((Event) -> Unit)? = null,
+    onDeleteRequested: ((Event) -> Unit)? = null,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -1057,6 +1268,9 @@ private fun TimelineContent(
         layoutTimelineEvents(
             events.mapNotNull { timelineInstance(it, date.toEpochDay()) },
         )
+    }
+    val touchSpans = remember(slots, hourHeight) {
+        timelineTouchSpans(slots, hourHeight, TimelineMinBlockHeight)
     }
     val hourFormatter = rememberHourLabelFormatter()
     // The gutter has to hold the locale's longest hour label: "10 AM" and "下午11時" are the same
@@ -1110,30 +1324,43 @@ private fun TimelineContent(
                 slots.forEach { slot ->
                     val instance = slot.instance
                     val event = instance.event
+                    val drawnTop = hourHeight * (instance.start / 3_600f)
                     val blockHeight =
                         (hourHeight * ((instance.end - instance.start) / 3_600f))
-                            .coerceAtLeast(20.dp)
+                            .coerceAtLeast(TimelineMinBlockHeight)
+                    // The card keeps its drawn bounds; the finger gets the touch floor around it.
+                    val touch = touchSpans[instance]
+                        ?: TouchSpan(drawnTop.value, (drawnTop + blockHeight).value)
+                    val touchTop = touch.startDp.dp
+                    val touchHeight = (touch.endDp - touch.startDp).dp
                     val laneWidth = panelWidth / slot.laneCount
                     TimelineEventBlock(
                         event = event,
                         startSeconds = instance.start,
                         endSeconds = instance.end,
                         tags = eventTags[event.id].orEmpty(),
-                        onPointerDownChange = { blockDragActive = it },
+                        // Only the draft block is draggable: an event block reports nothing, so
+                        // the timeline keeps the scroll gesture that crosses it.
+                        onClick = onEditRequested?.let { request -> { request(event) } },
+                        onLongClick = onDeleteRequested?.let { request -> { request(event) } },
+                        touchInsetTop = (drawnTop - touchTop).coerceAtLeast(0.dp),
+                        touchInsetBottom =
+                            (touchTop + touchHeight - (drawnTop + blockHeight))
+                                .coerceAtLeast(0.dp),
                         modifier = Modifier
                             .offset(
                                 x = laneWidth * slot.lane + 1.dp,
-                                y = hourHeight * (instance.start / 3_600f),
+                                y = touchTop,
                             )
                             .width(laneWidth - 2.dp)
-                            .height(blockHeight),
+                            .height(touchHeight),
                     )
                 }
 
                 draftTimes?.let { (draftStart, draftEnd) ->
                     val draftTop = hourHeight * (draftStart / 3_600f)
                     val draftHeight = (hourHeight * ((draftEnd - draftStart) / 3_600f))
-                        .coerceAtLeast(20.dp)
+                        .coerceAtLeast(TimelineMinBlockHeight)
                     DraftEventBlock(
                         startSeconds = draftStart,
                         endSeconds = draftEnd,
@@ -1497,12 +1724,19 @@ private fun SegmentedChoice(
     }
 }
 
+/** The picker's timeline: its preferred height, capped so its sheet still fits the window. */
+private fun pickerTimelineHeight(sheetMaxHeightDp: Dp): Dp = (sheetMaxHeightDp - PickerChromeHeight)
+    .coerceIn(PickerHourHeight, PickerTimelineHeight)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddEventDialog(
     date: LocalDate,
     allTags: List<Tag>,
     timePickerStyle: TimePickerStyle,
+    snapMinutes: Int,
+    dayEvents: List<Event>,
+    eventTags: Map<Long, List<Tag>>,
     initialStartSeconds: Int? = null,
     initialEndSeconds: Int? = null,
     onDismiss: () -> Unit,
@@ -1536,6 +1770,7 @@ private fun AddEventDialog(
         )
     }
     var timeField by remember { mutableStateOf<TimeField?>(null) }
+    var showDayPicker by remember { mutableStateOf(false) }
     var showEndDatePicker by remember { mutableStateOf(false) }
     var withAlarm by rememberSaveable { mutableStateOf(false) }
     var reminderMinutes by rememberSaveable { mutableIntStateOf(Event.REMINDER_OFF) }
@@ -1601,13 +1836,15 @@ private fun AddEventDialog(
     val untilDateFormatter = rememberLocalizedDateFormatter()
     val weekdayLabels = rememberWeekdayLabels()
 
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
+
     ClockwiseBottomSheet(onDismiss = onDismiss) {
         // Bounded height so the weighted field area resolves and the actions never leave the sheet.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 600.dp)
-                .imePadding(),
+                .imePadding()
+                .heightIn(max = sheetMaxHeight),
         ) {
             Column {
                 Column(
@@ -1661,6 +1898,14 @@ private fun AddEventDialog(
                         draftIssue = draftIssue,
                         dayFormatter = dayFormatter,
                     )
+                    // Choosing on the day is a shortcut now, not the entrance fee: it opens on the
+                    // times the form already holds and writes the drawn range back into them.
+                    if (!allDay) {
+                        QuietButton(
+                            text = stringResource(R.string.select_time),
+                            onClick = { showDayPicker = true },
+                        )
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = stringResource(R.string.repeat_rule_label),
@@ -1881,9 +2126,27 @@ private fun AddEventDialog(
             },
         )
     }
+
+    if (showDayPicker) {
+        TimeRangePickerDialog(
+            date = date,
+            events = dayEvents,
+            eventTags = eventTags,
+            snapMinutes = snapMinutes,
+            // The picker needs a range to draw: an end that was never set still opens one step in.
+            initialTimes = startSeconds to
+                endSeconds.coerceAtLeast(startSeconds + MinEventDurationSeconds),
+            onDismiss = { showDayPicker = false },
+            onConfirm = { start, end ->
+                startSeconds = start
+                endSeconds = end
+                showDayPicker = false
+            },
+        )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun EditEventDialog(
     event: Event,
@@ -1892,6 +2155,7 @@ private fun EditEventDialog(
     initialTags: List<Tag>,
     initialWithAlarm: Boolean,
     onDismiss: () -> Unit,
+    onDeleteRequested: () -> Unit,
     onSave: (
         title: String,
         note: String,
@@ -1955,13 +2219,15 @@ private fun EditEventDialog(
     val isValid = draftIssue == null
     val dayFormatter = rememberDatePatternFormatter("MMMdEEEE")
 
+    val sheetMaxHeight = rememberSheetMaxHeightDp()
+
     ClockwiseBottomSheet(onDismiss = onDismiss) {
         // Bounded height so the weighted field area resolves and the actions never leave the sheet.
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 600.dp)
-                .imePadding(),
+                .imePadding()
+                .heightIn(max = sheetMaxHeight),
         ) {
             Column {
                 Text(
@@ -2066,13 +2332,19 @@ private fun EditEventDialog(
                     }
                 }
                 Rule()
-                Row(
+                // Delete is a verb the editor owns, not a gesture to be discovered. It wraps onto
+                // its own line rather than clipping when the three pills outgrow the sheet.
+                FlowRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
+                    DangerButton(
+                        text = stringResource(R.string.delete),
+                        onClick = onDeleteRequested,
+                    )
                     QuietButton(
                         text = stringResource(R.string.cancel),
                         onClick = onDismiss,
@@ -2342,3 +2614,4 @@ private fun EventSeriesScope.labelRes(): Int = when (this) {
     EventSeriesScope.THIS_AND_SUBSEQUENT -> R.string.scope_this_and_subsequent
     EventSeriesScope.ENTIRE_SERIES -> R.string.scope_entire_series
 }
+

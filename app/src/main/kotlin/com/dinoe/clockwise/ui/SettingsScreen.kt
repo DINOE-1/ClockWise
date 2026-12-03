@@ -12,10 +12,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -176,7 +179,7 @@ fun SettingsScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    ReadableContentColumn {
         ClockwiseScreenHeader(title = stringResource(R.string.settings_title))
         Column(
             modifier = Modifier
@@ -332,6 +335,30 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * A page's content on the window it is given: full-bleed on a phone, a centred readable column on a
+ * tablet or an unfolded foldable. The window behind it stays full-bleed, so the page never becomes a
+ * letterboxed stripe between two bars of paper.
+ */
+@Composable
+internal fun ReadableContentColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val contentWidth = constrainedContentWidthDp(maxWidth.value).dp
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = contentWidth)
+                    .fillMaxWidth()
+                    .fillMaxHeight(),
+                content = content,
+            )
+        }
+    }
+}
+
 @Composable
 internal fun SettingsSectionHeader(text: String) {
     SectionLabel(text = text, modifier = Modifier.semantics { heading() })
@@ -399,13 +426,9 @@ internal fun SettingsActionRow(
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text(text = title, style = type.body, color = colors.ink)
-            Text(
-                text = subtitle,
-                style = type.bodySmall,
-                color = colors.inkMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            // No line cap: a subtitle that is longer than the row is taller than the row, never a
+            // sentence cut in half at the largest system text size.
+            Text(text = subtitle, style = type.bodySmall, color = colors.inkMuted)
         }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -488,6 +511,8 @@ private fun <T> SegmentedPreference(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(text = title, style = type.body, color = colors.ink)
+        // No fixed height: the row takes the height its labels need at this text size, at a floor
+        // of the touch target rather than at exactly that target.
         SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
             options.forEachIndexed { index, (option, label) ->
                 val optionSelected = option == selected
@@ -495,7 +520,7 @@ private fun <T> SegmentedPreference(
                     selected = optionSelected,
                     onClick = { onSelect(option) },
                     shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
-                    modifier = Modifier.height(48.dp),
+                    modifier = Modifier.heightIn(min = TouchFloorDp.dp),
                     colors = SegmentedButtonDefaults.colors(
                         activeContainerColor = colors.wash,
                         activeContentColor = colors.ink,
@@ -509,7 +534,9 @@ private fun <T> SegmentedPreference(
                         text = label,
                         style = type.label,
                         color = if (optionSelected) colors.ink else colors.inkMuted,
-                        maxLines = 1,
+                        // Two lines, then a truncation no real label reaches: a segment narrow
+                        // enough for one line at scale 1.0 fits the same word in two at scale 2.0.
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -558,8 +585,6 @@ internal fun SelectableOptionRow(
             text = label,
             style = type.body,
             color = if (selected) colors.ink else colors.inkMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (specimen.isNotEmpty()) {

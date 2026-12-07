@@ -99,7 +99,6 @@ fun SettingsScreen(
     updateViewModel: UpdateViewModel = viewModel(),
 ) {
     var showAiSettings by rememberSaveable { mutableStateOf(false) }
-    var showExtensions by rememberSaveable { mutableStateOf(false) }
     var showUpdate by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(openAiSettingsRequest) {
         if (openAiSettingsRequest) {
@@ -115,10 +114,6 @@ fun SettingsScreen(
     }
     if (showAiSettings) {
         AiSettingsScreen(onBack = { showAiSettings = false })
-        return
-    }
-    if (showExtensions) {
-        ExtensionsScreen(onBack = { showExtensions = false })
         return
     }
     if (showUpdate) {
@@ -324,15 +319,6 @@ fun SettingsScreen(
                     title = stringResource(R.string.ai_settings_entry_title),
                     subtitle = aiSummary,
                     onClick = { showAiSettings = true },
-                )
-            }
-
-            SettingsSectionHeader(stringResource(R.string.extensions_title))
-            SettingsCard {
-                SettingsActionRow(
-                    title = stringResource(R.string.extensions_title),
-                    subtitle = stringResource(R.string.extensions_entry_subtitle),
-                    onClick = { showExtensions = true },
                 )
             }
 

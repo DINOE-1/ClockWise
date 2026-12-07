@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">軟體更新</string>
+    <string name="update_back">返回</string>
+    <string name="update_entry_title">更新 ClockWise</string>
+    <string name="update_current_version">目前版本</string>
+    <string name="update_auto_check_label">啟動時檢查更新</string>
+    <string name="update_auto_check_helper">每天最多檢查一次，安裝前仍需由你確認。</string>
+    <string name="update_beta_label">包含測試版</string>
+    <string name="update_beta_helper">測試版可能較不穩定；關閉時只會收到正式版本。</string>
+    <string name="update_check_button">檢查更新</string>
+    <string name="update_idle_status">尚未檢查更新</string>
+    <string name="update_checking">正在檢查更新…</string>
+    <string name="update_up_to_date">已是最新版本</string>
+    <string name="update_available">有新版本 %1$s</string>
+    <string name="update_check_failed">無法檢查更新，請稍後再試</string>
+    <string name="update_download_install">下載並安裝</string>
+    <string name="update_downloading">正在下載 %1$s… %2$d%%</string>
+    <string name="update_download_failed">下載失敗，請再試一次</string>
+    <string name="update_retry">重試</string>
+    <string name="update_confirm_in_system">請在系統視窗中確認安裝</string>
+    <string name="update_install_failed">系統未完成安裝</string>
+    <string name="update_open_release_page">開啟發布頁面</string>
+    <string name="update_dev_build">開發版本不會檢查更新</string>
+    <string name="update_banner_message">有新版本 %1$s 可安裝</string>
+    <string name="update_banner_dismiss">關閉</string>
+</resources>

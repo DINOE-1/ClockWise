@@ -152,6 +152,14 @@ The latest bleeding-edge build of every branch is also available as the `clockwi
 artifact on the [Actions page](https://github.com/DINOE-1/ClockWise/actions) — look for a
 signed release APK attached to the most recent "Android CI" run.
 
+Clockwise can also check for new releases from inside the app, under **Settings → Software
+update**: it reads the public release list on GitHub, and the automatic check at startup can be
+turned off there at any time. Turn on **Include beta builds** to be offered pre-release builds
+as well; with it off only stable releases are offered. A downloaded update is handed to the
+system installer, so installing it still requires your confirmation in that system dialog.
+Only release builds check for updates; a debug build, or any build whose version name is not a
+release version, never does.
+
 ## Requirements
 
 - Android 8.0 (API 26) or newer; no Google Play services needed
@@ -269,6 +277,8 @@ analytics SDK, or backend server.
   answer are sent directly to the provider you selected over HTTPS, with the key in the
   request's `Authorization` header. That data is governed by the provider's privacy policy.
   Clockwise does not proxy requests or keep a server-side copy.
+- The update check asks GitHub only for its public release list. The request carries no account,
+  device, or usage data, and the release list it returns contains no information about you.
 - Conversations and usage data are stored only in the local Room database and are not uploaded.
 - Cloud backup and device-to-device migration are disabled (`allowBackup=false`; the Android 12+
   extraction rules exclude every domain), so the database and the encrypted key blobs never
@@ -290,7 +300,8 @@ analytics SDK, or backend server.
 | `RECEIVE_BOOT_COMPLETED` | Restore enabled alarms after a reboot |
 | `WAKE_LOCK`, `VIBRATE` | Wake the device and vibrate while ringing |
 | `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` | Keep the alarm ringing service alive |
-| `INTERNET` | Calls to the AI provider you configure |
+| `INTERNET` | Calls to the AI provider you configure and to github.com for the update check |
+| `REQUEST_INSTALL_PACKAGES` | Hands a downloaded update to the system installer, which still asks for your confirmation |
 
 The app does not request location, contacts, or calendar-provider access.
 

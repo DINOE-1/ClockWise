@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="update_title">Software update</string>
+    <string name="update_back">Back</string>
+    <string name="update_entry_title">Update ClockWise</string>
+    <string name="update_current_version">Current version</string>
+    <string name="update_auto_check_label">Check for updates at startup</string>
+    <string name="update_auto_check_helper">At most once a day; installing still needs your confirmation.</string>
+    <string name="update_beta_label">Include beta builds</string>
+    <string name="update_beta_helper">Betas can be less stable. Off means stable releases only.</string>
+    <string name="update_check_button">Check for updates</string>
+    <string name="update_idle_status">Not checked yet</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_up_to_date">You are up to date</string>
+    <string name="update_available">Version %1$s is available</string>
+    <string name="update_check_failed">Could not check for updates. Try again later.</string>
+    <string name="update_download_install">Download and install</string>
+    <string name="update_downloading">Downloading %1$s… %2$d%%</string>
+    <string name="update_download_failed">The download failed. Try again.</string>
+    <string name="update_retry">Retry</string>
+    <string name="update_confirm_in_system">Confirm the install in the system dialog</string>
+    <string name="update_install_failed">The system did not finish the install</string>
+    <string name="update_open_release_page">Open release page</string>
+    <string name="update_dev_build">Development builds do not check for updates</string>
+    <string name="update_banner_message">Version %1$s is available</string>
+    <string name="update_banner_dismiss">Dismiss</string>
+</resources>

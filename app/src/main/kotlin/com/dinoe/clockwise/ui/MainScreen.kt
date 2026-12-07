@@ -10,13 +10,21 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
@@ -29,6 +37,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,6 +45,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalConfiguration
@@ -44,8 +54,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.update.UpdateViewModel
 
 /** The five tabs, in bar order. */
 internal enum class MainTab(val order: Int) {
@@ -74,10 +87,15 @@ private const val TAB_LABEL_SIDE_PADDING_DP = 2f
 fun MainScreen(
     openEventId: Long? = null,
     onOpenEventConsumed: () -> Unit = {},
+    updateViewModel: UpdateViewModel = viewModel(),
 ) {
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.CALENDAR) }
     var pendingEditEventId by remember { mutableStateOf<Long?>(null) }
     var openAiSettingsRequest by remember { mutableStateOf(false) }
+
+    // The shell is the first thing a started app shows, so this is where the one automatic check of
+    // the process lives. Debug builds and auto-check-off installs skip it inside the view model.
+    LaunchedEffect(Unit) { updateViewModel.checkOnStartup() }
 
     LaunchedEffect(openEventId) {
         val id = openEventId ?: return@LaunchedEffect
@@ -85,6 +103,9 @@ fun MainScreen(
         selectedTab = MainTab.CALENDAR
         onOpenEventConsumed()
     }
+
+    val bannerVersion by updateViewModel.bannerVersion.collectAsStateWithLifecycle()
+    var openUpdateRequest by rememberSaveable { mutableStateOf(false) }
 
     // The keyboard has one owner: with the IME up the bar leaves the screen and stops reserving its
     // height, and the screen that types (the AI composer) consumes the inset itself.
@@ -116,53 +137,125 @@ fun MainScreen(
             Modifier
         }
         Box(modifier = contentModifier) {
-            AnimatedContent(
-                targetState = selectedTab,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clipToBounds(),
-                transitionSpec = {
-                    // Material's tab change: the incoming page grows in while the outgoing one
-                    // fades, so the bar stays put and only the page changes.
-                    val enter = fadeIn(tween(TAB_TRANSITION_MILLIS)) +
-                        scaleIn(
-                            animationSpec = tween(
-                                durationMillis = TAB_TRANSITION_MILLIS,
-                                easing = FastOutSlowInEasing,
-                            ),
-                            initialScale = 0.96f,
-                        )
-                    val exit = fadeOut(tween(TAB_FADE_OUT_MILLIS))
-                    enter togetherWith exit
-                },
-                label = "mainTabTransition",
-            ) { tab ->
-                when (tab) {
-                    MainTab.ALARM -> AlarmScreen(
-                        onOpenEvent = { eventId ->
-                            pendingEditEventId = eventId
-                            selectedTab = MainTab.CALENDAR
+            Column(modifier = Modifier.fillMaxSize()) {
+                UpdateBanner(
+                    version = bannerVersion,
+                    onOpen = {
+                        updateViewModel.markBannerSeen()
+                        openUpdateRequest = true
+                        selectedTab = MainTab.SETTINGS
+                    },
+                    onDismiss = updateViewModel::markBannerSeen,
+                )
+                // While the banner is on screen it has already cleared the status bar, so the
+                // page below starts at the bar's lower edge instead of padding for it twice. The
+                // flag follows the announced version, which outlives a check, so the pages keep
+                // their inset while a check runs rather than re-measuring around it.
+                val bannerClaimsStatusBar = bannerVersion != null
+                val screensModifier = if (bannerClaimsStatusBar) {
+                    Modifier
+                        .weight(1f)
+                        .consumeWindowInsets(WindowInsets.statusBars)
+                } else {
+                    Modifier.weight(1f)
+                }
+                Box(modifier = screensModifier) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds(),
+                        transitionSpec = {
+                            // Material's tab change: the incoming page grows in while the outgoing
+                            // one fades, so the bar stays put and only the page changes.
+                            val enter = fadeIn(tween(TAB_TRANSITION_MILLIS)) +
+                                scaleIn(
+                                    animationSpec = tween(
+                                        durationMillis = TAB_TRANSITION_MILLIS,
+                                        easing = FastOutSlowInEasing,
+                                    ),
+                                    initialScale = 0.96f,
+                                )
+                            val exit = fadeOut(tween(TAB_FADE_OUT_MILLIS))
+                            enter togetherWith exit
                         },
-                    )
+                        label = "mainTabTransition",
+                    ) { tab ->
+                        when (tab) {
+                            MainTab.ALARM -> AlarmScreen(
+                                onOpenEvent = { eventId ->
+                                    pendingEditEventId = eventId
+                                    selectedTab = MainTab.CALENDAR
+                                },
+                            )
 
-                    MainTab.AI -> AiScreen(
-                        onOpenSettings = {
-                            openAiSettingsRequest = true
-                            selectedTab = MainTab.SETTINGS
-                        },
-                    )
+                            MainTab.AI -> AiScreen(
+                                onOpenSettings = {
+                                    openAiSettingsRequest = true
+                                    selectedTab = MainTab.SETTINGS
+                                },
+                            )
 
-                    MainTab.TAGS -> TagsScreen()
-                    MainTab.SETTINGS -> SettingsScreen(
-                        openAiSettingsRequest = openAiSettingsRequest,
-                        onOpenAiSettingsRequestHandled = { openAiSettingsRequest = false },
-                    )
-                    MainTab.CALENDAR -> CalendarScreen(
-                        pendingEventId = pendingEditEventId,
-                        onPendingEventConsumed = { pendingEditEventId = null },
-                    )
+                            MainTab.TAGS -> TagsScreen()
+                            MainTab.SETTINGS -> SettingsScreen(
+                                openAiSettingsRequest = openAiSettingsRequest,
+                                onOpenAiSettingsRequestHandled = {
+                                    openAiSettingsRequest = false
+                                },
+                                openUpdateRequest = openUpdateRequest,
+                                onOpenUpdateRequestHandled = { openUpdateRequest = false },
+                            )
+                            MainTab.CALENDAR -> CalendarScreen(
+                                pendingEventId = pendingEditEventId,
+                                onPendingEventConsumed = { pendingEditEventId = null },
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+/**
+ * A compact strip at the top of the shell announcing a release the reader has not seen yet. It takes
+ * no height while no update is available, so the page below it is unaffected on a normal start.
+ *
+ * The strip is the way to the page: the whole row is the target, and only the dismissal is a second
+ * control of its own.
+ */
+@Composable
+private fun UpdateBanner(
+    version: String?,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    if (version == null) return
+    val colors = Clockwise.colors
+    val type = Clockwise.type
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.wash)
+            // It is the first thing the window shows, so it clears the status bar itself; the page
+            // under it then starts below the bar rather than padding for it twice.
+            .statusBarsPadding()
+            .clickable(onClick = onOpen)
+            .padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(R.string.update_banner_message, version),
+            style = type.bodySmall,
+            color = colors.ink,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onDismiss) {
+            Text(
+                text = stringResource(R.string.update_banner_dismiss),
+                style = type.label,
+                color = colors.inkMuted,
+            )
         }
     }
 }

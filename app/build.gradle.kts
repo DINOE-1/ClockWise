@@ -30,6 +30,52 @@ val releaseSigningValues = listOf(
 
 val hasReleaseSigning = releaseSigningValues.values.all { !it.isNullOrBlank() }
 
+/**
+ * The version a local build packages: a name outside the release grammar, which the app reads as a
+ * development build, paired with the code of that same version so the two never disagree.
+ */
+val developmentVersionName = "1.2.0-dev"
+val developmentVersionCode = 1_020_000
+
+// versionName is the single source of the version. versionCode is derived from it with the same
+// formula and slot bounds the app reads in update/AppVersion.kt, so a packaged name and code can
+// never disagree, and a release checkout only supplies -PversionName from its tag.
+val suppliedVersionName = providers.gradleProperty("versionName").orNull
+val packagedVersionName = suppliedVersionName ?: developmentVersionName
+val packagedVersionCode = suppliedVersionName?.let(::versionCodeOf) ?: developmentVersionCode
+
+/**
+ * The versionCode of [releaseVersionName], packed as the app packs a release tag:
+ * `major * 1_000_000 + minor * 10_000 + patch * 100 + (stable ? 99 : beta index)`.
+ *
+ * [releaseVersionName] has to be the tag without its `v` prefix. A name outside that grammar fails
+ * the build: it would package an APK the app cannot parse, so the APK could never be offered as an
+ * update, and a name the app cannot parse has no correct versionCode either.
+ */
+private fun versionCodeOf(releaseVersionName: String): Int {
+    val match = Regex("""(\d+)\.(\d+)\.(\d+)(?:-beta(\d+))?""")
+        .matchEntire(releaseVersionName)
+        ?: throw invalidVersionName(releaseVersionName)
+    val (major, minor, patch, beta) = match.destructured
+    // Two digits per slot below the major one, and a major whose packed code still fits an Int.
+    fun String.slotOrNull(): Int? = toIntOrNull()?.takeIf { it <= 99 }
+    val majorCode = major.toIntOrNull()?.takeIf { it <= 2_146 }
+    val minorCode = minor.slotOrNull()
+    val patchCode = patch.slotOrNull()
+    val preReleaseCode = if (beta.isEmpty()) 99 else beta.slotOrNull()
+    if (majorCode == null || minorCode == null || patchCode == null || preReleaseCode == null) {
+        throw invalidVersionName(releaseVersionName)
+    }
+    return majorCode * 1_000_000 + minorCode * 10_000 + patchCode * 100 + preReleaseCode
+}
+
+private fun invalidVersionName(releaseVersionName: String) = GradleException(
+    "Version name '$releaseVersionName' is outside the release version grammar " +
+        "MAJOR.MINOR.PATCH[-betaN]: major must be 0..2146, and minor, patch and a beta index " +
+        "0..99, so that every version has exactly one versionCode. Pass the release tag without " +
+        "'v' prefix, for example -PversionName=1.3.0.",
+)
+
 android {
     namespace = "com.dinoe.clockwise"
     compileSdk = 37
@@ -38,8 +84,10 @@ android {
         applicationId = "com.dinoe.clockwise"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0-beta2"
+        // The release workflow supplies the tag's versionName and nothing else, so the versionCode
+        // always follows from this same versionName; a local build keeps the development version.
+        versionCode = packagedVersionCode
+        versionName = packagedVersionName
     }
 
     signingConfigs {
@@ -89,6 +137,8 @@ android {
 
     buildFeatures {
         compose = true
+        // BuildConfig.VERSION_NAME and BuildConfig.DEBUG drive the in-app update check.
+        buildConfig = true
     }
 }
 

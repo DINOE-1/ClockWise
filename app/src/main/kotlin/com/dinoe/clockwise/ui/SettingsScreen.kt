@@ -74,6 +74,9 @@ import com.dinoe.clockwise.R
 import com.dinoe.clockwise.alarm.AlarmPermissions
 import com.dinoe.clockwise.alarm.AlarmScheduler
 import com.dinoe.clockwise.data.ScheduleResult
+import com.dinoe.clockwise.update.UpdatePageState
+import com.dinoe.clockwise.update.UpdateStatus
+import com.dinoe.clockwise.update.UpdateViewModel
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseCard
 import com.dinoe.clockwise.ui.design.ClockwiseColors
@@ -90,14 +93,24 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     openAiSettingsRequest: Boolean = false,
     onOpenAiSettingsRequestHandled: () -> Unit = {},
+    openUpdateRequest: Boolean = false,
+    onOpenUpdateRequestHandled: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(),
+    updateViewModel: UpdateViewModel = viewModel(),
 ) {
     var showAiSettings by rememberSaveable { mutableStateOf(false) }
     var showExtensions by rememberSaveable { mutableStateOf(false) }
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(openAiSettingsRequest) {
         if (openAiSettingsRequest) {
             showAiSettings = true
             onOpenAiSettingsRequestHandled()
+        }
+    }
+    LaunchedEffect(openUpdateRequest) {
+        if (openUpdateRequest) {
+            showUpdate = true
+            onOpenUpdateRequestHandled()
         }
     }
     if (showAiSettings) {
@@ -108,6 +121,10 @@ fun SettingsScreen(
         ExtensionsScreen(onBack = { showExtensions = false })
         return
     }
+    if (showUpdate) {
+        UpdateScreen(onBack = { showUpdate = false })
+        return
+    }
 
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
@@ -116,6 +133,7 @@ fun SettingsScreen(
     val timePickerStyle by viewModel.timePickerStyle.collectAsStateWithLifecycle()
     val defaultRingtone by viewModel.defaultRingtone.collectAsStateWithLifecycle()
     val aiConfig by viewModel.aiConfig.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.pageState.collectAsStateWithLifecycle()
     val activeAi = aiConfig?.active()
     val aiSummary = if (activeAi?.hasKey == true) {
         stringResource(
@@ -318,6 +336,16 @@ fun SettingsScreen(
                 )
             }
 
+            SettingsSectionHeader(stringResource(R.string.update_title))
+            SettingsCard {
+                SettingsActionRow(
+                    title = stringResource(R.string.update_entry_title),
+                    subtitle = updateSubtitle(updateState),
+                    showUpdateDot = updateState.status == UpdateStatus.AVAILABLE,
+                    onClick = { showUpdate = true },
+                )
+            }
+
             SettingsBackupSection()
 
             Spacer(modifier = Modifier.height(32.dp))
@@ -366,8 +394,11 @@ internal fun SettingsSectionHeader(text: String) {
 
 /** The rows of one group, gathered on a rounded card. */
 @Composable
-internal fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
-    ClockwiseCard(content = content)
+internal fun SettingsCard(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ClockwiseCard(modifier = modifier, content = content)
 }
 
 /** Dense rows inside one card only; groups are separated by space, never by a rule. */
@@ -387,12 +418,20 @@ private fun SettingsGroupNote(text: String) {
     )
 }
 
+/**
+ * The Settings entry under its own heading: the row says what the check last found, and a dot marks
+ * an update the reader has not installed yet.
+ */
+@Composable
+private fun updateSubtitle(state: UpdatePageState): String = updateStatusText(state)
+
 @Composable
 internal fun SettingsActionRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
+    showUpdateDot: Boolean = false,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -429,6 +468,15 @@ internal fun SettingsActionRow(
             // No line cap: a subtitle that is longer than the row is taller than the row, never a
             // sentence cut in half at the largest system text size.
             Text(text = subtitle, style = type.bodySmall, color = colors.inkMuted)
+        }
+        if (showUpdateDot) {
+            Box(
+                modifier = Modifier
+                    .padding(start = 8.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(colors.signal),
+            )
         }
         Icon(
             imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,

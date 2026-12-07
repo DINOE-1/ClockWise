@@ -138,6 +138,11 @@ UI 以"印刷时刻表"风格设计 —— 瓷白纸质观感、Archivo 负责�
 每个分支最新的前沿版本也可在 [Actions 页面](https://github.com/DINOE-1/ClockWise/actions)
 获取 —— 在最近一次 "Android CI" 运行结果中，找 `clockwise-beta` 产物内的签名 release APK。
 
+应用本身也能检查新版本，位置在 **设置 → 软件更新**：它会读取 GitHub 上公开的版本列表，
+而启动时的自动检查可以随时关闭。开启 **包含测试版** 也会收到 pre-release 版本；关闭时只会
+收到正式版本。下载后的更新会交给系统安装程序，因此仍需在该系统窗口中由你确认才会安装。
+开发版本不会检查更新。
+
 ## 环境要求
 
 - Android 8.0（API 26）或更新版本；不需要 Google Play 服务
@@ -248,6 +253,8 @@ Clockwise 以本地数据为优先。日历活动、闹钟、标签、设置、A
 - 使用 AI 助手时，对话消息、提示，以及回答所需的日程上下文会以 HTTPS 直接发送给你选择的
   服务商，密钥会放在请求的 `Authorization` 标头。这些数据受该服务商的隐私政策约束；
   Clockwise 不会代理请求，也不会保留服务器端副本。
+- 更新检查只向 GitHub 请求公开的版本列表；请求不附带账号、设备或使用数据，返回的列表本身
+  也不含任何关于你的信息。
 - 对话与用量数据只会存储在本地 Room 数据库，不会上传。
 - 已禁用云备份与设备间迁移（`allowBackup=false`；Android 12+ 的数据提取规则会排除所有
   域），因此数据库与加密后的密钥内容不会通过 Android 备份离开设备。Keystore 密钥无法导出，
@@ -268,7 +275,8 @@ Clockwise 以本地数据为优先。日历活动、闹钟、标签、设置、A
 | `RECEIVE_BOOT_COMPLETED` | 重启后恢复已启用的闹钟 |
 | `WAKE_LOCK`、`VIBRATE` | 响铃时唤醒设备并振动 |
 | `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE` | 让闹钟响铃服务保持运行 |
-| `INTERNET` | 调用你配置的 AI 服务商 |
+| `INTERNET` | 调用你配置的 AI 服务商，以及向 github.com 检查更新 |
+| `REQUEST_INSTALL_PACKAGES` | 把下载的更新交给系统安装程序，安装前仍需你确认 |
 
 本应用不会请求位置、联系人权限，也不会访问系统日历提供程序。
 

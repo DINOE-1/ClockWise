@@ -34,6 +34,7 @@ Clockwise 结合月/周/周日历、可在锁屏上全屏响铃的精确闹钟�
   - [日历](#日历)
   - [闹钟](#闹钟)
   - [AI 助手](#ai-助手)
+  - [主屏幕小部件](#主屏幕小部件)
   - [个性化与数据](#个性化与数据)
 - [页面](#页面)
 - [下载](#下载)
@@ -102,6 +103,19 @@ UI 以"印刷时刻表"风格设计 —— 瓷白纸质观感、Archivo 负责�
 - 对话记录保留最近三个对话（标题可编辑）；超过 24 小时未互动的对话会过期。
 - 用量面板显示输入、输出、缓存与推理 token、请求次数，以及缓存命中率。
 - 支持发现模型列表、手动输入模型 ID、测试连接与选择推理强度。
+
+### 主屏幕小部件
+
+- 在桌面显示今日日程的静态纸质版面：标头列出本地化日期与日程数量，接着是全天区带，再按开始
+  时间排列每个计时日程。
+- 每行以圆点带出该日程的第一个标签颜色；已结束的那一行会变淡，并以朱红色「现在」线分隔
+  已过去与还没到的日程。
+- 今天的日程全部结束后，小部件会把版面交给明天，而不是留一张空白页。
+- 行数超过可可视范围时可滚动，最小可缩到 2x2。
+- 点行会直接打开该日程；点其他区域则打开日历的默认当天。
+- 跟随系统的浅色/深色设置，不跟随应用自选的主题。
+- 只在「下一个行边界或午夜」设置一个精确闹钟，加上日程变更、重新打开应用、设备重启、
+  系统时间或时区变更时的重绘，保持内容正确；不做周期性工作，也不轮询耗电。
 
 ### 个性化与数据
 
@@ -224,8 +238,8 @@ adb shell am start -n com.dinoe.clockwise/.MainActivity
 ## 测试
 
 JVM 单元测试涵盖 AI 工具解析器、提示/上下文构建、token 预算、模型目录、会话序列化、
-与 OpenAI 兼容的客户端（MockWebServer）、重复规则、iCalendar 编解码、日程写入、JSON 备份，
-以及日历/闹钟的 view model：
+与 OpenAI 兼容的客户端（MockWebServer）、重复规则、iCalendar 编解码、日程写入、JSON 备份、
+主屏幕小部件的规划器与刷新边界，以及日历/闹钟的 view model：
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -298,6 +312,7 @@ app/src/main/kotlin/com/dinoe/clockwise/
 ├── data/                     # Room 实体、DAO、重复规则、ScheduleWriter、备份、ICS
 ├── alarm/                    # AlarmManager 调度、receiver、service、notifier
 ├── ai/                       # 服务商、客户端、提示、工具、密钥存储
+├── widget/                   # 主屏幕日程小部件：Glance UI、规划器、刷新闹钟
 └── ui/                       # Compose 界面、view model、主题、选择器、设计 token
 ```
 
@@ -306,6 +321,8 @@ app/src/main/kotlin/com/dinoe/clockwise/
 - **`AppDatabase`** 是 Room 数据库。导出的 schema 位于 `app/schemas/`；数据库变更时请一并
   提交新的 schema 文件。
 - **`AlarmScheduler`** 负责精确/非精确调度的回退与重启后的重新调度。
+- **`ScheduleWidgetRenderer`** 根据当天日程与当前时间，决定主屏幕小部件要显示哪一天、要画哪些
+  行；它是纯函数，因此小部件无需设备也能测试。
 - **`AiTools` / `AiToolParser`** 定义并验证 function-calling 工具。写入工具只会生成提案；
   用户确认后才由 `ScheduleWriter` 执行。
 
@@ -325,7 +342,8 @@ app/src/main/kotlin/com/dinoe/clockwise/
 ## 已知限制
 
 - [ ] 日历仅限本地；不会与 Google 日历、CalDAV 或系统日历提供程序同步
-- [ ] 尚无主屏幕小部件
+- [ ] 主屏幕小部件只显示日程，不会出现闹钟。它没有设置页面，也不跟随应用的 Gruvbox 主题；
+      启动器的小部件选择器目前显示加载中的纸张，而非预览图
 - [ ] AI 功能依赖外部服务商及其可用性、价格与数据政策
 
 ## 许可证

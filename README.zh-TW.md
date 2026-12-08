@@ -34,6 +34,7 @@ AI 助理 —— AI 讀取並修改你的行程前，會先顯示每項變更的
   - [行事曆](#行事曆)
   - [鬧鐘](#鬧鐘)
   - [AI 助理](#ai-助理)
+  - [主畫面小工具](#主畫面小工具)
   - [個人化與資料](#個人化與資料)
 - [頁籤](#頁籤)
 - [下載](#下載)
@@ -102,6 +103,19 @@ UI 以「印刷時刻表」風格設計 —— 瓷白紙面質感、Archivo 負�
 - 對話記錄保留最近三個對話（標題可編輯）；超過 24 小時未互動的對話會過期。
 - 用量面板顯示輸入、輸出、快取與推理 token、請求次數，以及快取命中率。
 - 支援探索模型清單、手動輸入模型 ID、測試連線與選擇推理強度。
+
+### 主畫面小工具
+
+- 在桌面顯示今日行程的靜態紙面：標頭列出本地化日期與行程數量，接著是全天區帶，再依開始
+  時間排列每個計時行程。
+- 每列以圓點帶出該行程的第一個標籤顏色；已結束的那一列會變淡，並以硃紅色「現在」線隔開
+  已過去與還沒到的行程。
+- 今天的行程全部結束後，小工具會把版面交給明天，而不是留一張空白頁。
+- 列數超過可視範圍時可捲動，最小可縮到 2x2。
+- 點列會直接開啟該行程；點其他區域則開啟行事曆的預設當天。
+- 跟隨系統的淺色/深色設定，不跟隨應用程式自選的主題。
+- 只在「下一個列邊界或午夜」設一個精確鬧鐘，加上行程變更、重新開啟應用程式、裝置重開機、
+  系統時間或時區變更時的重繪，維持內容正確；不做週期性工作，也不輪詢耗電。
 
 ### 個人化與資料
 
@@ -224,8 +238,8 @@ adb shell am start -n com.dinoe.clockwise/.MainActivity
 ## 測試
 
 JVM 單元測試涵蓋 AI 工具解析器、提示/上下文建構、token 預算、模型目錄、工作階段序列化、
-與 OpenAI 相容的用戶端（MockWebServer）、重複規則、iCalendar 編解碼、行程寫入、JSON 備份，
-以及行事曆/鬧鐘的 view model：
+與 OpenAI 相容的用戶端（MockWebServer）、重複規則、iCalendar 編解碼、行程寫入、JSON 備份、
+主畫面小工具的規劃器與刷新邊界，以及行事曆/鬧鐘的 view model：
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -298,6 +312,7 @@ app/src/main/kotlin/com/dinoe/clockwise/
 ├── data/                     # Room 實體、DAO、重複規則、ScheduleWriter、備份、ICS
 ├── alarm/                    # AlarmManager 排程、receiver、service、notifier
 ├── ai/                       # 服務商、用戶端、提示、工具、金鑰儲存
+├── widget/                   # 主畫面行程小工具：Glance UI、規劃器、刷新鬧鐘
 └── ui/                       # Compose 畫面、view model、主題、選擇器、設計 token
 ```
 
@@ -306,6 +321,8 @@ app/src/main/kotlin/com/dinoe/clockwise/
 - **`AppDatabase`** 是 Room 資料庫。匯出的 schema 位於 `app/schemas/`；資料庫變更時請一併
   提交新的 schema 檔案。
 - **`AlarmScheduler`** 負責精確/非精確排程的備援與重新開機後的重排。
+- **`ScheduleWidgetRenderer`** 依當天行程與目前時間，決定主畫面小工具要顯示哪一天、要畫哪些
+  列；它是純函式，因此小工具不需裝置也能測試。
 - **`AiTools` / `AiToolParser`** 定義並驗證 function-calling 工具。寫入工具只會產生提案；
   使用者確認後才由 `ScheduleWriter` 執行。
 
@@ -325,7 +342,8 @@ app/src/main/kotlin/com/dinoe/clockwise/
 ## 已知限制
 
 - [ ] 行事曆僅限本機；不會與 Google 行事曆、CalDAV 或系統行事曆提供者同步
-- [ ] 尚無主畫面小工具
+- [ ] 主畫面小工具只顯示行程，不會出現鬧鐘。它沒有設定頁面，也不跟隨應用程式的 Gruvbox
+      主題；啟動器的 widget 選擇器目前顯示載入中的紙面，而非預覽圖
 - [ ] AI 功能依賴外部服務商及其可用性、價格與資料政策
 
 ## 授權條款

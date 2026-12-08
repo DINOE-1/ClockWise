@@ -62,6 +62,15 @@ class ScheduleWriterTest {
         }
     }
 
+    private class RecordingWidgetRefresh : WidgetRefreshPort {
+        var refreshes = 0
+            private set
+
+        override fun onScheduleChanged() {
+            refreshes++
+        }
+    }
+
     private val inlineTransactions = object : TransactionRunner {
         override suspend fun <R> withTransaction(block: suspend () -> R): R = block()
     }
@@ -77,10 +86,12 @@ class ScheduleWriterTest {
         transactions = inlineTransactions,
         alarms = RecordingAlarmScheduler(alarmResults, snoozeResults).also { alarmRecorder = it },
         reminders = RecordingReminderScheduler().also { reminderRecorder = it },
+        widget = RecordingWidgetRefresh().also { widgetRecorder = it },
     )
 
     private lateinit var alarmRecorder: RecordingAlarmScheduler
     private lateinit var reminderRecorder: RecordingReminderScheduler
+    private lateinit var widgetRecorder: RecordingWidgetRefresh
 
     @Test
     fun addAlarmPersistsAndSchedules() = runTest {
@@ -287,6 +298,11 @@ class ScheduleWriterTest {
         assertEquals(3, creation.alarms.size)
         assertEquals(3, alarmRecorder.scheduled.size)
         assertEquals(3, reminderRecorder.scheduled.size)
+        assertEquals(
+            "a created event leaves the widget showing a day that no longer matches the database",
+            1,
+            widgetRecorder.refreshes,
+        )
         // Source row carries the series id; the following occurrences reference it.
         assertEquals(creation.events[0].id, creation.events[1].seriesId)
     }
@@ -315,6 +331,51 @@ class ScheduleWriterTest {
                 name = "Daily",
             ),
         )
+    }
+
+    @Test
+    fun aCommittedEventMutationNotifiesTheWidgetOnce() = runTest {
+        val db = FakeDb()
+        seedSeries(db)
+        val w = writer(db)
+        assertEquals(0, widgetRecorder.refreshes)
+
+        val mutation = w.deleteEventScoped(
+            event = db.events.first { it.occurrenceIndex == 0 },
+            scope = EventScope.ENTIRE_SERIES,
+            deleteAlarms = true,
+        )
+
+        assertEquals(3, mutation.affectedEvents)
+        assertEquals(
+            "the widget's view is stale once the rows are committed",
+            1,
+            widgetRecorder.refreshes,
+        )
+    }
+
+    @Test
+    fun aMutationThatChangedNothingLeavesTheWidgetAlone() = runTest {
+        val db = FakeDb()
+        seedSeries(db)
+        val w = writer(db)
+        val gone = db.events.first { it.occurrenceIndex == 0 }
+        w.deleteEventScoped(event = gone, scope = EventScope.ENTIRE_SERIES, deleteAlarms = true)
+        assertEquals(1, widgetRecorder.refreshes)
+
+        // The rows are already gone, so the second delete reaches the writer with an empty target
+        // set and writes nothing at all. That empty scope is the one path through the mutation API
+        // that leaves every counter at zero; everything else touches at least one row.
+        val replayed = w.deleteEventScoped(
+            event = gone,
+            scope = EventScope.THIS_AND_SUBSEQUENT,
+            deleteAlarms = false,
+        )
+
+        assertEquals(0, replayed.affectedEvents)
+        assertEquals(0, replayed.alarmsChanged)
+        assertEquals(0, replayed.deletedAlarms)
+        assertEquals("nothing changed, so there is nothing to redraw", 1, widgetRecorder.refreshes)
     }
 
     @Test

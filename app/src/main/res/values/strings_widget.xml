@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen agenda widget. -->
+    <string name="widget_label">今日行程</string>
+    <string name="widget_description">在桌面上查看今天的行程</string>
+
+    <!-- Header: the date on the left and the event count on the right. -->
+    <plurals name="widget_count_today">
+        <item quantity="other">%1$d 個行程</item>
+    </plurals>
+    <plurals name="widget_count_tomorrow">
+        <item quantity="other">明天 · %1$d 個行程</item>
+    </plurals>
+    <string name="widget_header_description">%1$s，%2$s</string>
+
+    <!-- One row reads as a single item: the time, then what happens at it. -->
+    <string name="widget_row_description">%1$s，%2$s</string>
+
+    <!-- The all-day band's time column: an all-day event has no clock time to show. -->
+    <string name="widget_all_day">全天</string>
+
+    <!-- Empty states. The first has nothing on the two days shown; the second means the app holds
+         no events at all, so it invites the tap that starts one. -->
+    <string name="widget_no_events">這兩天沒有行程</string>
+    <string name="widget_no_data">還沒有行程，點一下新增</string>
+</resources>

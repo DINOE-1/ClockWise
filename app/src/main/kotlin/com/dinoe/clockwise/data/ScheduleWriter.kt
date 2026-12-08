@@ -50,6 +50,23 @@ class ScheduleLimitException(
 ) : Exception("Schedule limit exceeded: $kind ($requested > $maximum)")
 
 /**
+ * A chance to react to a committed schedule change.
+ *
+ * The only implementation redraws the home-screen widget. It is a port rather than a direct call so
+ * this class stays free of Android: the JVM tests construct a writer with no context at all.
+ */
+interface WidgetRefreshPort {
+    fun onScheduleChanged()
+
+    companion object {
+        /** For callers that have no widget: tests, and any future caller outside the app graph. */
+        val None: WidgetRefreshPort = object : WidgetRefreshPort {
+            override fun onScheduleChanged() = Unit
+        }
+    }
+}
+
+/**
  * Single place that turns a validated alarm/event request into Room rows and scheduled alarms.
  * All multi-row persistence is transactional. AlarmManager side effects are applied after the
  * database commit so a rolled-back transaction cannot leave orphaned system alarms.
@@ -64,6 +81,7 @@ class ScheduleWriter(
     private val transactions: TransactionRunner,
     private val alarms: AlarmSchedulerPort,
     private val reminders: ReminderSchedulerPort,
+    private val widget: WidgetRefreshPort = WidgetRefreshPort.None,
 ) {
     private suspend fun <R> withTransaction(block: suspend () -> R): R =
         transactions.withTransaction(block)
@@ -279,6 +297,10 @@ class ScheduleWriter(
 
         val alarmCreations = persisted.second.map { alarm -> finalizeAlarm(alarm) }
         persisted.first.forEach { event -> reminders.schedule(event) }
+        // Creating an event is the commonest way the agenda changes, and it happens from the
+        // calendar editor, the AI proposal path and .ics import alike. The rows are committed, so
+        // the widget's copy is stale from here on.
+        widget.onScheduleChanged()
         return EventCreation(events = persisted.first, alarms = alarmCreations)
     }
 
@@ -470,6 +492,9 @@ class ScheduleWriter(
         alarms.filter { it.enabled }.forEach { alarm ->
             if (finalizeAlarm(alarm).scheduled) scheduled++ else unscheduled++
         }
+        // Backup import writes events around this class and only re-finalizes alarms afterwards,
+        // so this call is what tells the widget the schedule it was showing may be gone.
+        widget.onScheduleChanged()
         return FinalizeSummary(scheduled = scheduled, unscheduled = unscheduled)
     }
 
@@ -711,10 +736,15 @@ class ScheduleWriter(
                 is SchedulerEffect.CancelReminder -> reminders.cancel(effect.event.id)
             }
         }
-        return mutation.copy(
+        val result = mutation.copy(
             scheduledAlarms = mutation.scheduledAlarms + scheduled,
             unscheduledAlarms = mutation.unscheduledAlarms + unscheduled,
         )
+        // The rows are committed and the schedulers have run, so the widget's view is now stale.
+        if (mutation.affectedEvents > 0 || mutation.alarmsChanged > 0 || mutation.deletedAlarms > 0) {
+            widget.onScheduleChanged()
+        }
+        return result
     }
 
     private fun updatedReminder(event: Event, reminderMinutes: Int?, allDay: Boolean): Int =

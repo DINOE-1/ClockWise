@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The widget's paper after dark. Same shape as the day variant; see that file for why this is a
+    drawable instead of a background colour plus cornerRadius().
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#0E1211" />
+    <corners android:radius="20dp" />
+</shape>

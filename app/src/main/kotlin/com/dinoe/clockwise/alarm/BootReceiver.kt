@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.widget.WidgetRefresh
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +33,14 @@ class BootReceiver : BroadcastReceiver() {
                 app.reminderRestoration.restore(trigger).onFailure { error ->
                     Log.e(TAG, "Unable to restore event reminders for $action", error)
                 }
+                // Boot, a package replacement, a clock change and a date change all invalidate what
+                // the widget was showing: "today" may be a different day than when it drew.
+                WidgetRefresh.requestUpdate(app)
+                // Armed from the day's real events, not from the empty default: midnight is the
+                // fallback, so arming blind would leave every remaining row of today uncovered.
+                // This read failing must not break the alarm restoration above, hence the guard
+                // inside [WidgetRefresh.scheduleNextRefreshFromToday].
+                WidgetRefresh.scheduleNextRefreshFromToday(app)
             } finally {
                 pendingResult.finish()
             }

@@ -79,6 +79,22 @@
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".widget.ScheduleWidgetReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/schedule_widget_info" />
+        </receiver>
+
+        <!-- The widget's own refresh alarm: one exact alarm for the next row boundary or midnight. -->
+        <receiver
+            android:name=".widget.ScheduleWidgetRefreshReceiver"
+            android:exported="false" />
     </application>
 
 </manifest>

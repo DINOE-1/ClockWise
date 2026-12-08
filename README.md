@@ -36,6 +36,7 @@ language by default; you can switch under **Settings → Language**.
   - [Calendar](#calendar)
   - [Alarms](#alarms)
   - [AI assistant](#ai-assistant)
+  - [Home-screen widget](#home-screen-widget)
   - [Personalization & data](#personalization--data)
 - [Screens](#screens)
 - [Download](#download)
@@ -114,6 +115,21 @@ time. The screenshots below are taken from the dark (Gruvbox Material) theme.
 - A usage panel reports input, output, cached, and reasoning tokens, request count, and cache
   hit rate.
 - Model list discovery, manual model IDs, connection testing, and reasoning-effort selection.
+
+### Home-screen widget
+
+- Today's agenda on the home screen, as a static sheet: a header with the localised date and an
+  event count, an all-day band, then one row per timed event ordered by start time.
+- Each row carries the event's tag colour as a dot, and the past row is dimmed so a vermillion
+  now-line separates what is over from what is still ahead.
+- Once everything on today has finished, the widget hands the day over to tomorrow instead of
+  showing an empty page.
+- Scrolls when there are more rows than fit, and resizes down to 2x2.
+- Tapping a row opens that event; tapping anywhere else opens the calendar on its default day.
+- Follows the system light/dark setting, not the app's theme choice.
+- Keeps itself current with a single exact alarm at the next row boundary or midnight, plus a
+  redraw whenever the schedule changes, the app is reopened, the device reboots, or the time or
+  time zone changes. No periodic work and no battery-hungry polling.
 
 ### Personalization & data
 
@@ -247,7 +263,8 @@ adb shell am start -n com.dinoe.clockwise/.MainActivity
 
 JVM unit tests cover the AI tool parser, prompt/context building, token budgeting, model
 catalog, session serialization, the OpenAI-compatible client (MockWebServer), recurrence rules,
-iCalendar codec, schedule writing, JSON backup, and the calendar/alarm view models:
+iCalendar codec, schedule writing, JSON backup, the home-screen widget's planner and refresh
+boundaries, and the calendar/alarm view models:
 
 ```bash
 ./gradlew :app:testDebugUnitTest
@@ -323,6 +340,7 @@ app/src/main/kotlin/com/dinoe/clockwise/
 ├── data/                     # Room entities, DAOs, recurrence, ScheduleWriter, backup, ICS
 ├── alarm/                    # AlarmManager scheduling, receiver, service, notifier
 ├── ai/                       # Providers, client, prompt, tools, parsing, key storage
+├── widget/                   # Home-screen agenda widget: Glance UI, planner, refresh alarm
 └── ui/                       # Compose screens, view models, theme, pickers, design tokens
 ```
 
@@ -331,6 +349,9 @@ app/src/main/kotlin/com/dinoe/clockwise/
 - **`AppDatabase`** is the Room database. Exported schemas live in `app/schemas/`; commit new
   schema files whenever the database changes.
 - **`AlarmScheduler`** owns exact/inexact scheduling fallbacks and reboot rescheduling.
+- **`ScheduleWidgetRenderer`** decides, from the day's events and the current time, which day
+  the home-screen widget shows and which rows it draws; it is pure so the widget is testable
+  without a device.
 - **`AiTools` / `AiToolParser`** define and validate the function-calling tools. Write tools only
   produce proposals; `ScheduleWriter` runs after user confirmation.
 
@@ -351,7 +372,9 @@ Before opening a PR:
 
 - [ ] The calendar is local-only; it does not sync with Google Calendar, CalDAV, or the system
       calendar provider
-- [ ] No home-screen widget yet
+- [ ] The home-screen widget shows events only — alarms never appear in it. It has no settings
+      screen, does not follow the app's Gruvbox theme, and the launcher's widget picker shows a
+      loading sheet rather than a preview
 - [ ] AI features depend on an external provider and its availability, pricing, and data policy
 
 ## License

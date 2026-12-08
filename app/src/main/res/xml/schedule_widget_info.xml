@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The home-screen agenda widget.
+
+    3x3 is the default placement and 2x2 the smallest size the launcher may resize it to. The dp
+    values follow the 30dp-per-column and 50dp-per-row cell convention the platform documents, so
+    API < 31 launchers, which ignore targetCellWidth/targetCellHeight, still pick a sane default.
+    updatePeriodMillis is the 30-minute floor the platform allows.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/glance_default_loading_layout"
+    android:label="@string/widget_label"
+    android:minHeight="150dp"
+    android:minResizeHeight="100dp"
+    android:minResizeWidth="90dp"
+    android:minWidth="90dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="3"
+    android:targetCellWidth="3"
+    android:updatePeriodMillis="1800000" />

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -21,6 +22,7 @@ import com.dinoe.clockwise.ui.OnboardingScreen
 import com.dinoe.clockwise.ui.ThemeMode
 import com.dinoe.clockwise.ui.ThemePreferences
 import com.dinoe.clockwise.ui.withAppLocale
+import com.dinoe.clockwise.widget.WidgetRefresh
 
 class MainActivity : ComponentActivity() {
     private var openEventId by mutableStateOf<Long?>(null)
@@ -71,6 +73,15 @@ class MainActivity : ComponentActivity() {
         intent.openEventId()?.let { openEventId = it }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Coming back from the editor is the moment the agenda is most likely stale, and the
+        // widget cannot observe the database by itself.
+        // Build-only: this marker exists so T4's on-device check can see the refresh happen.
+        if (BuildConfig.DEBUG) Log.d(WIDGET_TAG, "MainActivity.onStart -> widget refresh")
+        WidgetRefresh.requestUpdate(this)
+    }
+
     private fun Intent.openEventId(): Long? {
         if (!hasExtra(EXTRA_OPEN_EVENT_ID)) return null
         return getLongExtra(EXTRA_OPEN_EVENT_ID, -1L).takeIf { it > 0L }
@@ -78,5 +89,6 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_EVENT_ID = "com.dinoe.clockwise.extra.OPEN_EVENT_ID"
+        private const val WIDGET_TAG = "ScheduleWidget"
     }
 }

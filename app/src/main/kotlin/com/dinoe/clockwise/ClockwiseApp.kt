@@ -11,6 +11,8 @@ import com.dinoe.clockwise.alarm.SystemReminderScheduler
 import com.dinoe.clockwise.data.AppDatabase
 import com.dinoe.clockwise.data.RoomTransactionRunner
 import com.dinoe.clockwise.data.ScheduleWriter
+import com.dinoe.clockwise.data.WidgetRefreshPort
+import com.dinoe.clockwise.widget.WidgetRefresh
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -38,6 +40,11 @@ class ClockwiseApp : Application() {
             transactions = RoomTransactionRunner(database),
             alarms = SystemAlarmScheduler(this),
             reminders = SystemReminderScheduler(this),
+            widget = object : WidgetRefreshPort {
+                // Application context, not the lazy `scheduleWriter` receiver: this object can
+                // outlive an Activity and would otherwise hold it.
+                override fun onScheduleChanged() = WidgetRefresh.requestUpdate(this@ClockwiseApp)
+            },
         )
     }
 

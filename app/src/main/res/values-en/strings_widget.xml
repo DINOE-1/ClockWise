@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Home-screen agenda widget. -->
+    <string name="widget_label">Today\'s agenda</string>
+    <string name="widget_description">See today\'s agenda on your home screen</string>
+
+    <!-- Header: the date on the left and the event count on the right. -->
+    <plurals name="widget_count_today">
+        <item quantity="one">%1$d event</item>
+        <item quantity="other">%1$d events</item>
+    </plurals>
+    <plurals name="widget_count_tomorrow">
+        <item quantity="one">Tomorrow · %1$d event</item>
+        <item quantity="other">Tomorrow · %1$d events</item>
+    </plurals>
+    <string name="widget_header_description">%1$s, %2$s</string>
+
+    <!-- One row reads as a single item: the time, then what happens at it. -->
+    <string name="widget_row_description">%1$s, %2$s</string>
+
+    <!-- The all-day band's time column: an all-day event has no clock time to show. -->
+    <string name="widget_all_day">All day</string>
+
+    <!-- Empty states. The first has nothing on the two days shown; the second means the app holds
+         no events at all, so it invites the tap that starts one. -->
+    <string name="widget_no_events">Nothing on these two days</string>
+    <string name="widget_no_data">No events yet — tap to add one</string>
+</resources>

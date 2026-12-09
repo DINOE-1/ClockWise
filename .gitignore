@@ -51,6 +51,8 @@ GLOSSARY.md
 .agents/
 .pi/
 AGENTS.md
+.minimax/
+scripts/
 
 # --- Logs & temp files ---
 *.log

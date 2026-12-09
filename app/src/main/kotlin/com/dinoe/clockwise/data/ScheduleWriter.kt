@@ -16,6 +16,32 @@ data class EventCreation(
     val alarms: List<AlarmCreation>,
 )
 
+/**
+ * One event creation request; the fields match the [ScheduleWriter.addEvent] parameters. Batching
+ * several requests through [ScheduleWriter.addEvents] commits them in one transaction instead of
+ * one transaction per event, which matters most for imports of large calendars.
+ */
+data class EventRequest(
+    val title: String,
+    val note: String,
+    val date: LocalDate,
+    val start: LocalTime,
+    val end: LocalTime,
+    val withAlarm: Boolean,
+    val tags: List<Tag> = emptyList(),
+    val repeat: RecurrenceRule = RecurrenceRule(Event.REPEAT_NONE),
+    val reminderMinutes: Int = Event.REMINDER_OFF,
+    val endDayOffset: Int = 0,
+    val allDay: Boolean = false,
+)
+
+/** Per-request result of [ScheduleWriter.addEvents]: the row was committed, or why it was skipped. */
+sealed interface EventBatchOutcome {
+    data class Created(val creation: EventCreation) : EventBatchOutcome
+
+    data class Skipped(val error: Exception) : EventBatchOutcome
+}
+
 data class EventMutation(
     val affectedEvents: Int = 0,
     val alarmsChanged: Int = 0,
@@ -191,27 +217,159 @@ class ScheduleWriter(
         endDayOffset: Int = 0,
         allDay: Boolean = false,
     ): EventCreation {
+        val outcome = addEvents(
+            listOf(
+                EventRequest(
+                    title = title,
+                    note = note,
+                    date = date,
+                    start = start,
+                    end = end,
+                    withAlarm = withAlarm,
+                    tags = tags,
+                    repeat = repeat,
+                    reminderMinutes = reminderMinutes,
+                    endDayOffset = endDayOffset,
+                    allDay = allDay,
+                ),
+            ),
+        )
+        return when (val single = outcome.single()) {
+            is EventBatchOutcome.Created -> single.creation
+            is EventBatchOutcome.Skipped -> throw single.error
+        }
+    }
+
+    /**
+     * Creates every request in ONE transaction, so importing many events costs one commit
+     * instead of one per event, and the widget is told once instead of once per event. The batch
+     * keeps the partial-commit rule of the per-event path: a request that fails validation or
+     * hits a scheduling limit is skipped, and the requests before it stay committed. Alarm
+     * finalization and reminder scheduling run after the commit, in the order the per-event
+     * path applied them.
+     */
+    suspend fun addEvents(requests: List<EventRequest>): List<EventBatchOutcome> {
+        if (requests.isEmpty()) return emptyList()
+        val outcomes = arrayOfNulls<EventBatchOutcome>(requests.size)
+        /** Rows persisted for one request; alarm results are only known after the commit. */
+        class PersistedRequest(val events: List<Event>, val alarmDrafts: List<Alarm>)
+        val persisted = mutableListOf<Pair<Int, PersistedRequest>>()
+        transactions.withTransaction {
+            requests.forEachIndexed { index, request ->
+                val plan = try {
+                    prepareEvent(request)
+                } catch (error: Exception) {
+                    if (error is IllegalArgumentException || error is ScheduleLimitException) {
+                        outcomes[index] = EventBatchOutcome.Skipped(error)
+                        null
+                    } else {
+                        throw error
+                    }
+                } ?: return@forEachIndexed
+                if (plan.alarmRequested) ensureAlarmCapacity(plan.occurrenceCount)
+                val occurrences = if (!plan.repeated) {
+                    val eventId = eventDao.insert(plan.baseEvent)
+                    listOf(plan.baseEvent.copy(id = eventId))
+                } else {
+                    val sourceId = eventDao.insert(plan.baseEvent)
+                    val source = plan.baseEvent.copy(id = sourceId, seriesId = sourceId)
+                    eventDao.update(source)
+                    val following = plan.followingDates.mapIndexed { occurrenceIndex, occurrenceDate ->
+                        plan.baseEvent.copy(
+                            date = occurrenceDate.toEpochDay(),
+                            seriesId = sourceId,
+                            occurrenceIndex = occurrenceIndex + 1,
+                        )
+                    }
+                    val followingIds = eventDao.insertAll(following)
+                    listOf(source) + following.mapIndexed { occurrenceIndex, event ->
+                        event.copy(id = followingIds[occurrenceIndex])
+                    }
+                }
+                if (plan.selectedTags.isNotEmpty()) {
+                    tagDao.insertEventTags(
+                        eventTagRefs(occurrences.map { it.id }, plan.selectedTags),
+                    )
+                }
+                val alarmDrafts = if (plan.alarmRequested) {
+                    val drafts = occurrences.map { occurrence ->
+                        Alarm(
+                            time = occurrence.start,
+                            fireDate = occurrence.date,
+                            eventId = occurrence.id,
+                            name = plan.baseEvent.title,
+                            note = plan.baseEvent.note,
+                        )
+                    }
+                    val alarmIds = alarmDao.insertAll(drafts)
+                    val created = drafts.mapIndexed { draftIndex, alarm ->
+                        alarm.copy(id = alarmIds[draftIndex])
+                    }
+                    if (plan.selectedTags.isNotEmpty()) {
+                        tagDao.insertAlarmTags(
+                            alarmTagRefs(created.map { it.id }, plan.selectedTags),
+                        )
+                    }
+                    created
+                } else {
+                    emptyList()
+                }
+                persisted += index to PersistedRequest(occurrences, alarmDrafts)
+            }
+        }
+
+        persisted.forEach { (index, rows) ->
+            outcomes[index] = EventBatchOutcome.Created(
+                EventCreation(
+                    events = rows.events,
+                    alarms = rows.alarmDrafts.map { alarm -> finalizeAlarm(alarm) },
+                ),
+            )
+            rows.events.forEach { event -> reminders.schedule(event) }
+        }
+        // Creating an event is the commonest way the agenda changes, and it happens from the
+        // calendar editor, the AI proposal path and .ics import alike. The rows are committed, so
+        // the widget's copy is stale from here on. One refresh covers the whole batch.
+        if (persisted.isNotEmpty()) widget.onScheduleChanged()
+        return outcomes.map { outcome -> checkNotNull(outcome) }
+    }
+
+    private class EventPlan(
+        val baseEvent: Event,
+        val followingDates: List<LocalDate>,
+        val repeated: Boolean,
+        val selectedTags: List<Tag>,
+        val alarmRequested: Boolean,
+        val occurrenceCount: Int,
+    )
+
+    /** Validates and plans one request without touching the database; throws when it is invalid. */
+    private fun prepareEvent(request: EventRequest): EventPlan {
         // Last line of defense: every caller validates drafts through EventDraftRules, so a draft
         // that reaches the writer unchecked must not reach the database either.
         val draftIssue = EventDraftRules.issue(
-            title = title,
-            allDay = allDay,
-            start = start,
-            end = end,
-            endDayOffset = endDayOffset,
+            title = request.title,
+            allDay = request.allDay,
+            start = request.start,
+            end = request.end,
+            endDayOffset = request.endDayOffset,
         )
-        require(draftIssue == null) { "Invalid event draft: $draftIssue" }
-        val alarmRequested = withAlarm && !allDay
-        val effectiveReminder = if (allDay) Event.REMINDER_OFF else reminderMinutes
-        require(isValidReminder(effectiveReminder)) { "Invalid reminder: $reminderMinutes" }
-        val startSeconds = if (allDay) 0 else start.toSecondOfDay()
-        val endSeconds = if (allDay) {
+        if (draftIssue != null) {
+            throw IllegalArgumentException("Invalid event draft: $draftIssue")
+        }
+        val alarmRequested = request.withAlarm && !request.allDay
+        val effectiveReminder = if (request.allDay) Event.REMINDER_OFF else request.reminderMinutes
+        if (!isValidReminder(effectiveReminder)) {
+            throw IllegalArgumentException("Invalid reminder: ${request.reminderMinutes}")
+        }
+        val startSeconds = if (request.allDay) 0 else request.start.toSecondOfDay()
+        val endSeconds = if (request.allDay) {
             0
         } else {
-            end.toSecondOfDay() + endDayOffset * Event.SECONDS_PER_DAY
+            request.end.toSecondOfDay() + request.endDayOffset * Event.SECONDS_PER_DAY
         }
-        val selectedTags = tags.take(MAX_TAGS_PER_ITEM)
-        val repeatPlan = planRecurrence(date, repeat)
+        val selectedTags = request.tags.take(MAX_TAGS_PER_ITEM)
+        val repeatPlan = planRecurrence(request.date, request.repeat)
         if (repeatPlan.limitReached) {
             throw ScheduleLimitException(
                 kind = ScheduleLimit.OCCURRENCES,
@@ -219,89 +377,30 @@ class ScheduleWriter(
                 maximum = MAX_OCCURRENCES_PER_SERIES,
             )
         }
-        val repeatDays = if (repeat.type == Event.REPEAT_WEEKLY) {
-            repeat.days.sorted().joinToString(",")
+        val repeatDays = if (request.repeat.type == Event.REPEAT_WEEKLY) {
+            request.repeat.days.sorted().joinToString(",")
         } else {
             ""
         }
         val baseEvent = Event(
-            title = title,
-            note = note,
-            date = date.toEpochDay(),
+            title = request.title,
+            note = request.note,
+            date = request.date.toEpochDay(),
             start = startSeconds,
             end = endSeconds,
-            repeatType = repeat.type,
+            repeatType = request.repeat.type,
             repeatDays = repeatDays,
             reminderMinutes = effectiveReminder,
-            allDay = allDay,
+            allDay = request.allDay,
         )
-        val occurrenceCount = 1 + repeatPlan.dates.size
-
-        val persisted = transactions.withTransaction {
-            if (alarmRequested) ensureAlarmCapacity(occurrenceCount)
-            val occurrences = if (repeat.type == Event.REPEAT_NONE) {
-                val eventId = eventDao.insert(baseEvent)
-                listOf(baseEvent.copy(id = eventId))
-            } else {
-                val sourceId = eventDao.insert(baseEvent)
-                val source = baseEvent.copy(id = sourceId, seriesId = sourceId)
-                eventDao.update(source)
-                val following = repeatPlan.dates.mapIndexed { index, occurrenceDate ->
-                    baseEvent.copy(
-                        date = occurrenceDate.toEpochDay(),
-                        seriesId = sourceId,
-                        occurrenceIndex = index + 1,
-                    )
-                }
-                val followingIds = eventDao.insertAll(following)
-                listOf(source) + following.mapIndexed { index, event ->
-                    event.copy(id = followingIds[index])
-                }
-            }
-
-            if (selectedTags.isNotEmpty()) {
-                tagDao.insertEventTags(
-                    occurrences.flatMap { occurrence ->
-                        selectedTags.map { EventTagCrossRef(occurrence.id, it.id) }
-                    },
-                )
-            }
-
-            val alarms = if (alarmRequested) {
-                val drafts = occurrences.map { occurrence ->
-                    Alarm(
-                        time = occurrence.start,
-                        fireDate = occurrence.date,
-                        eventId = occurrence.id,
-                        name = title,
-                        note = note,
-                    )
-                }
-                val alarmIds = alarmDao.insertAll(drafts)
-                val created = drafts.mapIndexed { index, alarm ->
-                    alarm.copy(id = alarmIds[index])
-                }
-                if (selectedTags.isNotEmpty()) {
-                    tagDao.insertAlarmTags(
-                        created.flatMap { alarm ->
-                            selectedTags.map { AlarmTagCrossRef(alarm.id, it.id) }
-                        },
-                    )
-                }
-                created
-            } else {
-                emptyList()
-            }
-            occurrences to alarms
-        }
-
-        val alarmCreations = persisted.second.map { alarm -> finalizeAlarm(alarm) }
-        persisted.first.forEach { event -> reminders.schedule(event) }
-        // Creating an event is the commonest way the agenda changes, and it happens from the
-        // calendar editor, the AI proposal path and .ics import alike. The rows are committed, so
-        // the widget's copy is stale from here on.
-        widget.onScheduleChanged()
-        return EventCreation(events = persisted.first, alarms = alarmCreations)
+        return EventPlan(
+            baseEvent = baseEvent,
+            followingDates = repeatPlan.dates,
+            repeated = request.repeat.type != Event.REPEAT_NONE,
+            selectedTags = selectedTags,
+            alarmRequested = alarmRequested,
+            occurrenceCount = 1 + repeatPlan.dates.size,
+        )
     }
 
     suspend fun updateAlarm(

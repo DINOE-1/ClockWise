@@ -120,6 +120,18 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        // R8-only breakage (reflectively created classes losing members) cannot happen in a plain
+        // debug build, so this variant reproduces the release shrinking while inheriting the debug
+        // signing setup: build it with :app:assembleMinifiedDebug when checking a shrinker bug.
+        create("minifiedDebug") {
+            initWith(getByName("debug"))
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+        }
     }
 
     lint {

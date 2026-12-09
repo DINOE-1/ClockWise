@@ -39,6 +39,17 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 
+# --- WorkManager ---
+# WorkManager creates its InputMerger reflectively: the persisted WorkSpec names the merger class and
+# WorkerWrapper rebuilds it with Class.newInstance(), which needs a no-argument constructor that stays
+# in the dex. The transitive work-runtime consumer rule only says
+# `-keep class * extends androidx.work.InputMerger`, which pins the class name and inheritance but
+# leaves R8 free to shrink and rename members, so the unused implicit constructor was deleted. Every
+# job then died with "InstantiationException: ... has no zero argument constructor". Keeping the
+# class *and* its constructors covers every merger in the APK (OverwritingInputMerger and
+# ArrayCreatingInputMerger, which Glance uses for unique and periodic widget updates).
+-keep class * extends androidx.work.InputMerger { <init>(...); }
+
 # --- OkHttp / Okio ---
 # These optional TLS providers are looked up at runtime and are not packaged with the app.
 -dontwarn okhttp3.**

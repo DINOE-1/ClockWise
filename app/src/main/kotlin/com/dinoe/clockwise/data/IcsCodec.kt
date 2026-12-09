@@ -271,17 +271,19 @@ internal fun parseIcs(text: String, zone: ZoneId = ZoneId.systemDefault()): List
 
 private fun unfold(text: String): List<String> {
     val normalized = text.replace("\r\n", "\n").replace('\r', '\n')
-    val lines = mutableListOf<String>()
+    // Mutable lines: appending a continuation to an immutable String in a loop makes a heavily
+    // folded line quadratic in its length; a builder keeps unfolding linear.
+    val lines = mutableListOf<StringBuilder>()
     for (line in normalized.split('\n')) {
         if (line.startsWith(' ') || line.startsWith('\t')) {
             if (lines.isNotEmpty()) {
-                lines[lines.lastIndex] += line.substring(1)
+                lines.last().append(line, 1, line.length)
             }
         } else {
-            lines += line
+            lines += StringBuilder(line)
         }
     }
-    return lines
+    return lines.map { it.toString() }
 }
 
 private data class Property(

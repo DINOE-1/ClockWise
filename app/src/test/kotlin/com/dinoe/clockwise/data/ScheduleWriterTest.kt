@@ -12,6 +12,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDate
+import java.time.LocalTime
 
 /**
  * JVM tests for the writer's transactional invariants: alarm capacity, the disable-on-failure
@@ -120,6 +121,162 @@ class ScheduleWriterTest {
         assertEquals(1, alarmRecorder.cancelled.size)
     }
 
+    @Test
+    fun addEventsCommitsTheWholeBatchInOneTransaction() = runTest {
+        val db = FakeDb()
+        var transactionCount = 0
+        val counting = object : TransactionRunner {
+            override suspend fun <R> withTransaction(block: suspend () -> R): R {
+                transactionCount++
+                return block()
+            }
+        }
+        val w = ScheduleWriter(
+            eventDao = FakeEventDao(db),
+            alarmDao = FakeAlarmDao(db),
+            tagDao = FakeTagDao(db),
+            transactions = counting,
+            alarms = RecordingAlarmScheduler().also { alarmRecorder = it },
+            reminders = RecordingReminderScheduler().also { reminderRecorder = it },
+            widget = RecordingWidgetRefresh().also { widgetRecorder = it },
+        )
+        val outcomes = w.addEvents(
+            listOf(
+                EventRequest(
+                    title = "One",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(9, 0),
+                    end = LocalTime.of(10, 0),
+                    withAlarm = false,
+                ),
+                EventRequest(
+                    title = "Two",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(11, 0),
+                    end = LocalTime.of(12, 0),
+                    withAlarm = false,
+                ),
+            ),
+        )
+
+        // One commit and one widget refresh for the whole batch, whatever its size.
+        assertEquals(1, transactionCount)
+        assertEquals(1, widgetRecorder.refreshes)
+        assertEquals(2, db.events.size)
+        assertTrue(outcomes.all { it is EventBatchOutcome.Created })
+        assertEquals(2, reminderRecorder.scheduled.size)
+    }
+
+    @Test
+    fun addEventsSkipsInvalidRequestsAndKeepsTheRest() = runTest {
+        val db = FakeDb()
+        val outcomes = writer(db).addEvents(
+            listOf(
+                EventRequest(
+                    title = "Good",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(9, 0),
+                    end = LocalTime.of(10, 0),
+                    withAlarm = false,
+                ),
+                EventRequest(
+                    title = "",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(9, 0),
+                    end = LocalTime.of(10, 0),
+                    withAlarm = false,
+                ),
+                EventRequest(
+                    title = "Also good",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(11, 0),
+                    end = LocalTime.of(12, 0),
+                    withAlarm = false,
+                ),
+            ),
+        )
+
+        // Partial-commit semantics: the invalid middle request is skipped, its neighbours commit.
+        assertTrue(outcomes[0] is EventBatchOutcome.Created)
+        val skipped = outcomes[1] as EventBatchOutcome.Skipped
+        assertTrue(skipped.error is IllegalArgumentException)
+        assertTrue(outcomes[2] is EventBatchOutcome.Created)
+        assertEquals(2, db.events.size)
+        assertEquals(2, reminderRecorder.scheduled.size)
+        assertEquals(1, widgetRecorder.refreshes)
+    }
+
+    @Test
+    fun addEventsPlansSeriesOccurrences() = runTest {
+        val db = FakeDb()
+        val outcomes = writer(db).addEvents(
+            listOf(
+                EventRequest(
+                    title = "Standup",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(9, 0),
+                    end = LocalTime.of(9, 30),
+                    withAlarm = false,
+                    repeat = RecurrenceRule(
+                        type = REPEAT_DAILY,
+                        untilEpochDay = today.plusDays(7).toEpochDay(),
+                    ),
+                ),
+            ),
+        )
+
+        val creation = (outcomes.single() as EventBatchOutcome.Created).creation
+        assertEquals(8, creation.events.size)
+        assertEquals(8, reminderRecorder.scheduled.size)
+        assertEquals(1, widgetRecorder.refreshes)
+    }
+
+    @Test
+    fun addEventsWithNoCreatedRequestsDoesNotRefreshTheWidget() = runTest {
+        val db = FakeDb()
+        val outcomes = writer(db).addEvents(
+            listOf(
+                EventRequest(
+                    title = "",
+                    note = "",
+                    date = today,
+                    start = LocalTime.of(9, 0),
+                    end = LocalTime.of(10, 0),
+                    withAlarm = false,
+                ),
+            ),
+        )
+
+        assertEquals(1, outcomes.size)
+        assertTrue(outcomes.single() is EventBatchOutcome.Skipped)
+        assertEquals(0, db.events.size)
+        assertEquals(0, widgetRecorder.refreshes)
+    }
+
+    @Test
+    fun addEventSingleRequestBehavesLikeBefore() = runTest {
+        val db = FakeDb()
+        val creation = writer(db).addEvent(
+            title = "Lunch",
+            note = "",
+            date = today,
+            start = LocalTime.of(12, 0),
+            end = LocalTime.of(13, 0),
+            withAlarm = false,
+            tags = emptyList(),
+        )
+
+        assertEquals(1, db.events.size)
+        assertEquals(1, creation.events.size)
+        assertEquals(1, reminderRecorder.scheduled.size)
+        assertEquals(1, widgetRecorder.refreshes)
+    }
     @Test
     fun exceedingTheActiveAlarmLimitThrowsInsideTheWriter() = runTest {
         val db = FakeDb()

@@ -42,11 +42,11 @@ class IcsRepository(context: Context) {
     suspend fun importIcs(text: String): IcsImportResult {
         if (text.length.toLong() > MAX_ICS_BYTES) throw icsTooLargeError()
         val drafts = parseIcs(text, ZoneId.systemDefault())
-        var imported = 0
-        var skipped = 0
-        for (draft in drafts) {
-            try {
-                scheduleWriter.addEvent(
+        // One transaction for the whole calendar and one widget refresh at the end: importing a
+        // large calendar used to pay one commit and one widget redraw per event.
+        val outcomes = scheduleWriter.addEvents(
+            drafts.map { draft ->
+                EventRequest(
                     title = draft.title,
                     note = draft.note,
                     date = draft.date,
@@ -59,11 +59,14 @@ class IcsRepository(context: Context) {
                     endDayOffset = draft.endDayOffset,
                     allDay = draft.allDay,
                 )
-                imported++
-            } catch (error: ScheduleLimitException) {
-                skipped++
-            } catch (error: IllegalArgumentException) {
-                skipped++
+            },
+        )
+        var imported = 0
+        var skipped = 0
+        for (outcome in outcomes) {
+            when (outcome) {
+                is EventBatchOutcome.Created -> imported++
+                is EventBatchOutcome.Skipped -> skipped++
             }
         }
         if (imported == 0) {

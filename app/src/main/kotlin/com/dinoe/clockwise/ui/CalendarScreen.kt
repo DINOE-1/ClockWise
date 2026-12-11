@@ -717,8 +717,18 @@ private fun MonthView(
         )
         // The month stays the month the reader chose, at the full-size day a thumb can hit: when
         // that grid would eat the list under it, the grid scrolls and the two share the height.
-        val gridHeightDp = weekRows * DayCellHeight.value + weekdayHeaderHeight.value
+        val rowHeightDp = maxOf(metrics.cellHeightDp, DayCellHeight.value)
+        val gridHeightDp = weekRows * rowHeightDp + weekdayHeaderHeight.value
         val gridScrolls = gridHeightDp > maxHeight.value - SelectedDayFloorDp
+        // A viewport that ends mid-row draws half a numeral and half a tap target — what a short
+        // window (3-button navigation, landscape, split screen) leaves when the grid takes whatever
+        // height remains. The scrolling grid is given whole rows instead, and the remainder goes to
+        // the day list below it.
+        val rowFit = fitWholeGridRows(
+            availableHeightDp = maxHeight.value - weekdayHeaderHeight.value - SelectedDayFloorDp,
+            rowHeightDp = rowHeightDp,
+            weekRows = weekRows,
+        )
         if (landscape) {
             // Landscape phones have too little height for square cells plus the day list. Split the
             // month and the selected day into panes instead of squeezing both into one column.
@@ -727,6 +737,14 @@ private fun MonthView(
                 // full-size days are what the margin has to leave room for.
                 BoxWithConstraints(modifier = Modifier.weight(1.25f).fillMaxHeight()) {
                     val gridPadding = monthGridHorizontalPaddingDp(maxWidth.value).dp
+                    // The pane, not the window, is what this grid has, and the day list is a pane
+                    // of its own: no floor is reserved under the grid here, so a short landscape
+                    // window still shows whole weeks instead of two and a clipped third.
+                    val paneFit = fitWholeGridRows(
+                        availableHeightDp = maxHeight.value - weekdayHeaderHeight.value,
+                        rowHeightDp = rowHeightDp,
+                        weekRows = weekRows,
+                    )
                     Column(modifier = Modifier.fillMaxSize()) {
                         WeekdayHeader(horizontalPadding = gridPadding)
                         MonthGrid(
@@ -737,11 +755,15 @@ private fun MonthView(
                             eventsByDay = eventsByDay,
                             weekRows = weekRows,
                             // A rotated phone keeps the full-size day: the pane scrolls instead.
-                            cellHeight = maxOf(metrics.cellHeightDp, DayCellHeight.value).dp,
+                            cellHeight = rowHeightDp.dp,
                             horizontalPadding = gridPadding,
-                            scrollable = true,
+                            scrollable = paneFit.visibleRows < weekRows,
                             onDaySelected = onDaySelected,
-                            modifier = Modifier.weight(1f),
+                            modifier = if (paneFit.visibleRows < weekRows) {
+                                Modifier.height(paneFit.viewportHeightDp.dp)
+                            } else {
+                                Modifier
+                            },
                         )
                     }
                 }
@@ -768,13 +790,13 @@ private fun MonthView(
                     today = today,
                     eventsByDay = eventsByDay,
                     weekRows = weekRows,
-                    cellHeight = maxOf(metrics.cellHeightDp, DayCellHeight.value).dp,
+                    cellHeight = rowHeightDp.dp,
                     horizontalPadding = gridPadding,
                     scrollable = gridScrolls,
                     onDaySelected = onDaySelected,
-                    // A scrolling grid takes its half of the screen; the weekday header stays
-                    // above it, where it names the columns on every row.
-                    modifier = if (gridScrolls) Modifier.weight(1f) else Modifier,
+                    // A scrolling grid takes whole rows of the screen and the weekday header stays
+                    // above it, where it names the columns on every row; the list keeps the rest.
+                    modifier = if (gridScrolls) Modifier.height(rowFit.viewportHeightDp.dp) else Modifier,
                 )
                 SelectedDayEvents(
                     date = selectedDate,
@@ -851,6 +873,19 @@ private fun MonthGrid(
     modifier: Modifier = Modifier,
 ) {
     val scrollState = rememberScrollState()
+    // A scrolling grid opens on the selected week: the reader's day is where the reader left it,
+    // and on a short window the weeks above it would otherwise hide it below the fold.
+    val density = LocalDensity.current
+    val selectedRow = ((selectedDate.toEpochDay() - gridStart.toEpochDay()) / 7)
+        .toInt()
+        .coerceIn(0, (weekRows - 1).coerceAtLeast(0))
+    LaunchedEffect(selectedRow, scrollable, cellHeight) {
+        if (scrollable) {
+            with(density) {
+                scrollState.animateScrollTo((cellHeight * selectedRow).roundToPx())
+            }
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -903,19 +938,25 @@ private fun SelectedDayEvents(
         }
         if (emptyDay) {
             // The notice is the whole content of this pane — a sentence, no action: the screen's
-            // floating button is the one way to add an event. It takes the pane's height and
-            // scrolls if the reader's text size makes it taller.
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.Center,
-            ) {
-                EmptyNotice(
-                    title = stringResource(R.string.empty_day),
-                    body = stringResource(R.string.cal_empty_day_body),
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+            // floating button is the one way to add an event. It is centered while it fits, and on
+            // a pane shorter than the notice it starts at the top and scrolls instead: centering
+            // content taller than its viewport clips both ends, which is what a compressed window
+            // (a 3-button bar plus a short landscape pane) used to show. The bottom inset keeps the
+            // floating button off the sentence.
+            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                Column(
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .heightIn(min = maxHeight)
+                        .padding(bottom = ClockwiseAddFabContentClearance),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    EmptyNotice(
+                        title = stringResource(R.string.empty_day),
+                        body = stringResource(R.string.cal_empty_day_body),
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
             }
         } else {
             LazyColumn(

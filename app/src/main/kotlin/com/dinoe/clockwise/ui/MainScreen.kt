@@ -13,18 +13,23 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
@@ -48,8 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -131,11 +136,19 @@ fun MainScreen(
         contentWindowInsets = WindowInsets(0.dp, 0.dp, 0.dp, 0.dp),
         containerColor = Clockwise.colors.paper,
     ) { innerPadding ->
-        val contentModifier = if (keyboardLayout.shellPadsForTabBar) {
-            Modifier.padding(bottom = innerPadding.calculateBottomPadding())
-        } else {
-            Modifier
-        }
+        // The page never runs under a side system bar. A 3-button navigation bar in landscape is a
+        // 48 dp strip on the right edge, and the create button — placed by a screen Scaffold that
+        // knows nothing about it — used to sit half under that strip, out of thumb reach. The tab
+        // bar below handles its own insets, so only the page is inset here.
+        val contentModifier = Modifier
+            .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
+            .then(
+                if (keyboardLayout.shellPadsForTabBar) {
+                    Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+                } else {
+                    Modifier
+                },
+            )
         Box(modifier = contentModifier) {
             Column(modifier = Modifier.fillMaxSize()) {
                 UpdateBanner(
@@ -267,38 +280,53 @@ private fun UpdateBanner(
 @Composable
 private fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
     val colors = Clockwise.colors
-    val labelMode = rememberTabLabelMode()
-    NavigationBar(
-        containerColor = colors.surfaceLow,
-        contentColor = colors.ink,
-        tonalElevation = 0.dp,
-    ) {
-        MainTab.entries.forEach { tab ->
-            val active = tab == selected
-            NavigationBarItem(
-                selected = active,
-                onClick = { onSelect(tab) },
-                icon = { TabIcon(tab = tab, active = active) },
-                label = if (labelMode == TabLabelMode.Labels) {
-                    {
-                        Text(
-                            text = stringResource(tab.labelRes),
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1,
-                        )
-                    }
-                } else {
-                    null
-                },
-                alwaysShowLabel = labelMode == TabLabelMode.Labels,
-                colors = NavigationBarItemDefaults.colors(
-                    selectedIconColor = colors.ink,
-                    selectedTextColor = colors.ink,
-                    indicatorColor = colors.wash,
-                    unselectedIconColor = colors.inkMuted,
-                    unselectedTextColor = colors.inkMuted,
-                ),
-            )
+    // The bar draws edge to edge but lays its cells out inside the side system bars, so a label's
+    // real width is the bar's own minus those insets. Measuring that here — instead of taking the
+    // display's width from the configuration — keeps a 3-button bar's 48 dp strip in landscape from
+    // over-counting every cell and dropping labels that would have fit.
+    val sideInsets = WindowInsets.systemBars.only(WindowInsetsSides.Horizontal)
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val sideInsetDp = with(density) {
+            (sideInsets.getLeft(this, layoutDirection) +
+                sideInsets.getRight(this, layoutDirection)).toDp()
+        }
+        val labelMode = rememberTabLabelMode(
+            cellWidthDp = (maxWidth - sideInsetDp).value / MainTab.entries.size,
+        )
+        NavigationBar(
+            containerColor = colors.surfaceLow,
+            contentColor = colors.ink,
+            tonalElevation = 0.dp,
+        ) {
+            MainTab.entries.forEach { tab ->
+                val active = tab == selected
+                NavigationBarItem(
+                    selected = active,
+                    onClick = { onSelect(tab) },
+                    icon = { TabIcon(tab = tab, active = active) },
+                    label = if (labelMode == TabLabelMode.Labels) {
+                        {
+                            Text(
+                                text = stringResource(tab.labelRes),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                    alwaysShowLabel = labelMode == TabLabelMode.Labels,
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = colors.ink,
+                        selectedTextColor = colors.ink,
+                        indicatorColor = colors.wash,
+                        unselectedIconColor = colors.inkMuted,
+                        unselectedTextColor = colors.inkMuted,
+                    ),
+                )
+            }
         }
     }
 }
@@ -309,13 +337,11 @@ private fun TabBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
  * rather than clipped: at that text scale the word names nothing, and the icon still names the tab.
  */
 @Composable
-private fun rememberTabLabelMode(): TabLabelMode {
+private fun rememberTabLabelMode(cellWidthDp: Float): TabLabelMode {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
     val labelStyle = MaterialTheme.typography.labelMedium
     val labels = MainTab.entries.map { stringResource(it.labelRes) }
-    // The bar divides the window evenly between its tabs, so a cell is one width-share wide.
-    val cellWidthDp = LocalConfiguration.current.screenWidthDp / MainTab.entries.size.toFloat()
     val widestLabelWidthDp = remember(labels, labelStyle, measurer, density) {
         val widestPx = labels.maxOf { label ->
             measurer.measure(text = label, style = labelStyle).size.width

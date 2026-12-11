@@ -277,4 +277,55 @@ class LayoutPolicyTest {
         val columnWidthDp = (360f - 34f - weekPageMarginDp) / fit.visibleDays
         assertTrue(columnWidthDp >= TouchFloorDp)
     }
+
+    @Test
+    fun theMonthGridShowsWholeRowsAndGivesTheRemainderToTheDayList() {
+        // Three-button navigation leaves 236 dp for the grid after the weekday header and the day
+        // list's floor: four whole 48 dp rows. A viewport of 4.9 rows would clip a numeral in half.
+        val fit = fitWholeGridRows(availableHeightDp = 236f, rowHeightDp = 48f, weekRows = 6)
+        assertEquals(4, fit.visibleRows)
+        assertEquals(192f, fit.viewportHeightDp, 0.01f)
+    }
+
+    @Test
+    fun aWindowTooShortForTheWholeGridStillShowsTwoRows() {
+        // 60 dp holds one 48 dp row and a sliver; the floor of two keeps a month pickable.
+        val fit = fitWholeGridRows(availableHeightDp = 60f, rowHeightDp = 48f, weekRows = 6)
+        assertEquals(2, fit.visibleRows)
+        assertEquals(96f, fit.viewportHeightDp, 0.01f)
+    }
+
+    @Test
+    fun aGridThatFitsKeepsEveryRow() {
+        val fit = fitWholeGridRows(availableHeightDp = 400f, rowHeightDp = 48f, weekRows = 4)
+        assertEquals(4, fit.visibleRows)
+        assertEquals(192f, fit.viewportHeightDp, 0.01f)
+    }
+
+    @Test
+    fun aSheetStopsBelowTheStatusBarAndItsOwnHandle() {
+        // Landscape on a 411 dp-tall window: the 24 dp clock and the 32 dp drag handle are not the
+        // content's to spend, so (411 - 24 - 32) x 0.92 = 326.6 dp of content is what is left.
+        val height = sheetMaxHeightDp(
+            windowHeightDp = 411f,
+            imeVisible = false,
+            topInsetDp = 24f,
+            sheetChromeDp = 32f,
+        )
+        assertEquals(326.6f, height, 0.01f)
+        // The sheet's whole height — content, handle, clock — still fits the window.
+        assertTrue(height + 24f + 32f <= 411f)
+    }
+
+    @Test
+    fun aSheetCountsTheStatusBarOnceWhileTheKeyboardIsUp() {
+        val height = sheetMaxHeightDp(
+            windowHeightDp = 800f,
+            imeVisible = true,
+            imeHeightDp = 300f,
+            topInsetDp = 24f,
+            sheetChromeDp = 32f,
+        )
+        assertEquals((800f - 24f - 32f - 300f) * 0.92f, height, 0.01f)
+    }
 }

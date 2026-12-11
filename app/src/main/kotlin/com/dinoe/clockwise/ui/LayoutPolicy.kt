@@ -170,15 +170,51 @@ internal fun decideWeekColumnFit(
  * leaves. A sheet that keeps its action row above the keyboard is a sheet whose action row can be
  * reached; the result never goes negative, so a keyboard taller than the window still yields a
  * usable window rather than an inverted one.
+ *
+ * The window is the whole display, but a sheet may not use all of it: the clock at the top
+ * ([topInsetDp]) stays readable, and the drag handle the sheet draws above its content
+ * ([sheetChromeDp]) is height the content cannot spend. Both come off before the fraction is
+ * taken, so on a short window — a phone in landscape, a 3-button navigation bar taking another
+ * 48 dp — the sheet's top edge stops at the status bar instead of sliding under it.
  */
 internal fun sheetMaxHeightDp(
     windowHeightDp: Float,
     imeVisible: Boolean,
     imeHeightDp: Float = 0f,
+    topInsetDp: Float = 0f,
+    sheetChromeDp: Float = 0f,
     fraction: Float = 0.92f,
 ): Float {
-    val freeHeightDp = windowHeightDp - if (imeVisible) imeHeightDp else 0f
+    val freeHeightDp = windowHeightDp - topInsetDp - sheetChromeDp -
+        if (imeVisible) imeHeightDp else 0f
     return (freeHeightDp * fraction).coerceAtLeast(0f)
+}
+
+/**
+ * How much of the month's grid a viewport shows: whole week rows only, and the height they take.
+ *
+ * A grid that is shorter than its rows draws a partly clipped week — half a numeral, half a tap
+ * target — which is what a short window (3-button navigation, landscape, split screen) produces
+ * when the viewport is whatever height happens to be left. The viewport is therefore measured in
+ * whole rows and the remainder goes to the day list below it; the reader scrolls the grid for the
+ * weeks that no longer fit, and every week they land on is whole.
+ *
+ * [visibleRows] never falls below [minRows] while there is room for it, so a window too short for
+ * the whole grid still shows a month to pick from rather than a single row.
+ */
+internal data class GridRowFit(val visibleRows: Int, val viewportHeightDp: Float)
+
+internal fun fitWholeGridRows(
+    availableHeightDp: Float,
+    rowHeightDp: Float,
+    weekRows: Int,
+    minRows: Int = 2,
+): GridRowFit {
+    val rows = weekRows.coerceAtLeast(1)
+    val rowHeight = rowHeightDp.coerceAtLeast(1f)
+    val rowsThatFit = floor(availableHeightDp / rowHeight).toInt()
+    val visibleRows = rowsThatFit.coerceIn(minOf(minRows, rows), rows)
+    return GridRowFit(visibleRows = visibleRows, viewportHeightDp = visibleRows * rowHeight)
 }
 
 /** The type step a screen title uses: the display size, or one size down. */

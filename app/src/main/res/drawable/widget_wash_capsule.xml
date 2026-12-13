@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The capsule behind today's labels: the palette's wash, at the app's Shapes.small radius. A
+    drawable, because GlanceModifier.cornerRadius() only rounds the view on API 31 and newer.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#DCE9E2" />
+    <corners android:radius="12dp" />
+</shape>

@@ -34,9 +34,10 @@ class ScheduleWidget : GlanceAppWidget() {
         val tagDao = app.database.tagDao()
 
         val today = LocalDate.now()
-        val tomorrow = today.plusDays(1)
+        // The window the renderer draws, asked for in one query: today through today plus six.
         // getBetween already returns multi-day events that began before the range.
-        val events = eventDao.getBetween(today.toEpochDay(), tomorrow.toEpochDay())
+        val lastDay = today.plusDays((ScheduleWidgetRenderer.DAYS_SHOWN - 1).toLong())
+        val events = eventDao.getBetween(today.toEpochDay(), lastDay.toEpochDay())
         // A wide but bounded range: the query's `date + (end / 86400)` term would overflow if the
         // bounds were Long.MIN_VALUE/Long.MAX_VALUE, and no event can fall outside this one.
         val isDatabaseEmpty = eventDao.countBetween(
@@ -61,7 +62,7 @@ class ScheduleWidget : GlanceAppWidget() {
 
     /**
      * Each event's dot colour: the colour of its first tag in name order, ignoring tags with no
-     * colour. One dot is all a 48dp row can carry, so picking a rule beats picking a random tag.
+     * colour. One mark is all a 44dp row can carry, so picking a rule beats picking a random tag.
      */
     private suspend fun firstTagColorPerEvent(
         tagDao: com.dinoe.clockwise.data.TagDao,

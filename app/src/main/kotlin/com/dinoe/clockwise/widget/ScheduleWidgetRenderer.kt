@@ -4,12 +4,12 @@ import com.dinoe.clockwise.data.Event
 import java.time.LocalDate
 import java.time.LocalTime
 
-/** What an empty agenda means: nothing on the planned day, or nothing in the database at all. */
+/** What an empty agenda means: nothing inside the shown window, or nothing in the database. */
 internal enum class EmptyStateKind { NONE, NO_EVENTS, NO_DATA }
 
 /**
- * One agenda line. [startSecondOfDay] is the event's start clamped to the planned day, so the
- * composition can format it without knowing which day the row landed on.
+ * One agenda line. [startSecondOfDay] is the event's start clamped to the day the row landed on,
+ * so the composition can format it without knowing which day that was.
  *
  * [tagColor] is the ARGB colour of the event's first tag, or null when it has no coloured tag.
  */
@@ -23,30 +23,51 @@ internal data class WidgetRow(
 )
 
 /**
- * Everything the widget draws, decided once.
+ * One day of the agenda: its date, whether it is today, and the rows standing on it.
  *
- * There is no `title` string: a locale-aware label needs a `Context`, and the planner has none.
- * [targetDate] plus [showTomorrowLabel] carry the same fact, and the composition resolves the text.
- *
- * [nowLineIndex] is how many rows sit above the now-line, so 0 puts it above every row. It is null
- * when no line belongs on this plan at all: tomorrow has no "now" in it, and a line that would land
- * below the last row separates nothing.
+ * [nowLineIndex] is today's alone. It is how many rows sit above the now-line, so 0 puts it above
+ * every row; null means no line belongs here — a day that is not today holds no "now", and a line
+ * that would land below the last row separates nothing.
  */
-internal data class WidgetPlan(
-    val targetDate: LocalDate,
-    val showTomorrowLabel: Boolean,
+internal data class WidgetDay(
+    val date: LocalDate,
+    val isToday: Boolean,
     val rows: List<WidgetRow>,
-    val emptyState: EmptyStateKind,
     val nowLineIndex: Int? = null,
 )
 
 /**
- * Decides which day the widget shows and which rows it holds.
+ * Everything the widget draws, decided once.
+ *
+ * There is no label string: a locale-aware one needs a `Context`, and the planner has none. The
+ * dates carry the same fact and the composition resolves the text.
+ *
+ * [days] holds only the days that have at least one row, in calendar order: a day with nothing on it
+ * is left out rather than drawn as an empty heading. [windowStart] and [windowEnd] still name the
+ * whole seven-day window the widget covers — the header must describe what it looks at, not the
+ * first and last days that happen to hold something — and they are set even when an empty state has
+ * taken [days] away.
+ */
+internal data class WidgetPlan(
+    val days: List<WidgetDay>,
+    val emptyState: EmptyStateKind,
+    val windowStart: LocalDate,
+    val windowEnd: LocalDate,
+) {
+    /** The header's count: every row the week shows, today's kept past row included. */
+    val totalRowCount: Int get() = days.sumOf { it.rows.size }
+}
+
+/**
+ * Lays out the coming week's agenda, day by day.
  *
  * Pure by construction: the caller injects [today] and [now], so the same input always yields the
  * same plan and the tests need no clock.
  */
 internal object ScheduleWidgetRenderer {
+    /** Today plus six: a home-screen glance is a week, not a month. */
+    internal const val DAYS_SHOWN = 7
+
     internal fun plan(
         events: List<Event>,
         today: LocalDate,
@@ -54,39 +75,58 @@ internal object ScheduleWidgetRenderer {
         isDatabaseEmpty: Boolean,
         tagColors: Map<Long, Int> = emptyMap(),
     ): WidgetPlan {
-        // Nothing was ever added: no day is worth guessing at, so say so on today.
+        val windowStart = today
+        val windowEnd = today.plusDays((DAYS_SHOWN - 1).toLong())
+
+        // Nothing was ever added: no week is worth drawing, so say so and invite the tap.
         if (isDatabaseEmpty) {
             return WidgetPlan(
-                targetDate = today,
-                showTomorrowLabel = false,
-                rows = emptyList(),
+                days = emptyList(),
                 emptyState = EmptyStateKind.NO_DATA,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
             )
         }
 
         val nowSecond = now.toSecondOfDay()
-        val todayRows = rowsFor(events, today, nowSecond, tagColors)
-        // Today keeps the widget only while something on it is still running or ahead. A day whose
-        // every event has finished has nothing left to say, so the plan moves to tomorrow.
-        if (todayRows.any { !it.isPast }) {
-            val kept = keepOnePastAsContext(todayRows)
+        val days = (0 until DAYS_SHOWN).map { offset ->
+            val date = today.plusDays(offset.toLong())
+            val isToday = offset == 0
+            // Every later day is entirely ahead of [now], so no row on it can be past. A negative
+            // second of day is how the planner says "the whole day is still to come".
+            val rows = rowsFor(events, date, if (isToday) nowSecond else -1, tagColors)
+            if (!isToday) {
+                WidgetDay(date = date, isToday = false, rows = rows)
+            } else {
+                val kept = keepOnePastAsContext(rows)
+                WidgetDay(
+                    date = date,
+                    isToday = true,
+                    rows = kept,
+                    nowLineIndex = nowLineIndex(kept),
+                )
+            }
+        }
+
+        // A day with nothing on it is not a section: it carries no header and no "no events" line, so
+        // it earns no place in the list.
+        val shown = days.filter { it.rows.isNotEmpty() }
+
+        // The database holds events, none of them inside the window: there is no week to draw.
+        if (shown.isEmpty()) {
             return WidgetPlan(
-                targetDate = today,
-                showTomorrowLabel = false,
-                rows = kept,
-                emptyState = EmptyStateKind.NONE,
-                nowLineIndex = nowLineIndex(kept),
+                days = emptyList(),
+                emptyState = EmptyStateKind.NO_EVENTS,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
             )
         }
 
-        val tomorrow = today.plusDays(1)
-        // Tomorrow is entirely ahead of [now], so none of its rows can be past.
-        val tomorrowRows = rowsFor(events, tomorrow, -1, tagColors)
         return WidgetPlan(
-            targetDate = tomorrow,
-            showTomorrowLabel = true,
-            rows = tomorrowRows,
-            emptyState = if (tomorrowRows.isEmpty()) EmptyStateKind.NO_EVENTS else EmptyStateKind.NONE,
+            days = shown,
+            emptyState = EmptyStateKind.NONE,
+            windowStart = windowStart,
+            windowEnd = windowEnd,
         )
     }
 
@@ -94,7 +134,7 @@ internal object ScheduleWidgetRenderer {
      * Rows occupying [day], ordered all-day first and then by start.
      *
      * [nowSecond] is the second of day to judge "past" against; passing a negative value means the
-     * whole day is still ahead, which is how tomorrow is rendered.
+     * whole day is still ahead, which is how every day after today is rendered.
      */
     private fun rowsFor(
         events: List<Event>,
@@ -119,9 +159,9 @@ internal object ScheduleWidgetRenderer {
     }
 
     /**
-     * The agenda is anchored to now: finished events are history except the latest one, which stays
-     * as the context the day is read against. An all-day event never counts as finished while its
-     * day is running.
+     * Today is anchored to now: finished events are history except the latest one, which stays as
+     * the context the day is read against. An all-day event never counts as finished while its day
+     * is running.
      */
     private fun keepOnePastAsContext(rows: List<WidgetRow>): List<WidgetRow> {
         val lastPastIndex = rows.indexOfLast { it.isPast }
@@ -129,9 +169,9 @@ internal object ScheduleWidgetRenderer {
     }
 
     /**
-     * Where the now-line belongs: directly under the one past row the agenda keeps, so it separates
-     * what has happened from what has not. With nothing finished yet it sits above the first row,
-     * which is the same statement read from the other side.
+     * Where today's now-line belongs: directly under the one past row the agenda keeps, so it
+     * separates what has happened from what has not. With nothing finished yet it sits above the
+     * first row, which is the same statement read from the other side.
      *
      * Null when that place would be below the last row. Only an all-day row can put it there: rows
      * are ordered all-day first, so an all-day row is the one kind of not-yet-finished row that can

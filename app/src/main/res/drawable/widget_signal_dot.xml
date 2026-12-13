@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Today's mark on a day header. A shape drawable rather than a filled Box: Glance cannot round a
+    Box, but the launcher draws an oval drawable as an oval on every supported API.
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="#C13B21" />
+</shape>

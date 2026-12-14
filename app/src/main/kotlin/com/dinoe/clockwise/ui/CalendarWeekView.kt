@@ -1,6 +1,7 @@
 package com.dinoe.clockwise.ui
 
 import android.text.format.DateFormat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,11 +27,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -45,6 +48,7 @@ import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Event
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -422,6 +426,15 @@ private fun WeekDayHeader(
             append(", ").append(eventsLabel)
         }
     }
+    // The wash answers the gesture that opened this day, so it grows under the numeral instead of
+    // being painted in the frame the page settled. Nothing here changes a size, so the seven columns
+    // stay on their widths, and the numeral itself keeps the ink every other day is printed in:
+    // today is already marked by the signal dot below it.
+    val selectionScale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "weekDaySelection",
+    )
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.small)
@@ -443,11 +456,19 @@ private fun WeekDayHeader(
         Box(
             modifier = Modifier
                 .padding(top = 2.dp)
-                .size(WeekDayMarkSize)
-                .clip(CircleShape)
-                .then(if (isSelected) Modifier.background(colors.wash) else Modifier),
+                .size(WeekDayMarkSize),
             contentAlignment = Alignment.Center,
         ) {
+            Box(
+                modifier = Modifier
+                    .size(WeekDayMarkSize)
+                    .graphicsLayer {
+                        scaleX = selectionScale
+                        scaleY = selectionScale
+                    }
+                    .clip(CircleShape)
+                    .background(colors.wash),
+            )
             Text(
                 text = day.dayOfMonth.toString(),
                 style = type.monoSmall,

@@ -1,5 +1,6 @@
 package com.dinoe.clockwise.ui
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -30,6 +31,8 @@ import com.dinoe.clockwise.data.EventDraftRules
 import com.dinoe.clockwise.data.MAX_TAGS_PER_ITEM
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.pressScale
+import com.dinoe.clockwise.ui.design.rememberClockwisePress
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -64,12 +67,22 @@ private fun FieldFrame(
     value: @Composable () -> Unit,
 ) {
     val colors = Clockwise.colors
+    val press = rememberClockwisePress()
     Column(
         modifier = modifier
             .heightIn(min = 56.dp)
+            // The pressed field is drawn smaller, as the app's buttons are; the layer sits outside
+            // the clip and the wash so the field itself shrinks, and below the height floor so the
+            // 56 dp target it was touched at does not move.
+            .pressScale(press = press, pressedScale = 0.98f)
             .clip(MaterialTheme.shapes.small)
             .background(if (enabled) colors.wash else colors.surfaceContainer)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                interactionSource = press.interactionSource,
+                indication = LocalIndication.current,
+                enabled = enabled,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {

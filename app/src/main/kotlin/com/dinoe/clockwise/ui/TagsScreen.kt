@@ -1,5 +1,6 @@
 package com.dinoe.clockwise.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +49,7 @@ import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseAddFab
 import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.ClockwiseTextField
 import com.dinoe.clockwise.ui.design.ClockwiseBottomSheet
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
@@ -106,6 +108,7 @@ fun TagsScreen(viewModel: TagsViewModel = viewModel()) {
                     itemsIndexed(tags, key = { _, tag -> tag.id }) { _, tag ->
                         TagRow(
                             tag = tag,
+                            modifier = Modifier.animateItem(),
                             onEdit = { tagToEdit = tag },
                             onDeleteRequested = { tagToDelete = tag },
                         )
@@ -174,10 +177,19 @@ private fun TagRow(
     tag: Tag,
     onEdit: () -> Unit,
     onDeleteRequested: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    // A tag's colour is its identity, so changing it has to travel: a dot that repainted in a
+    // frame read as a different tag standing in the same row.
+    val dotColor by animateColorAsState(
+        targetValue = if (tag.color == 0) colors.tagFallback else Color(tag.color),
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "tagGutterDot",
+    )
     TimetableRow(
+        modifier = modifier,
         gutterWidth = 28.dp,
         onClick = onEdit,
         onLongClick = onDeleteRequested,
@@ -190,7 +202,7 @@ private fun TagRow(
                     modifier = Modifier
                         .size(28.dp)
                         .clip(CircleShape)
-                        .background(if (tag.color == 0) colors.tagFallback else Color(tag.color)),
+                        .background(dotColor),
                 )
             }
         },

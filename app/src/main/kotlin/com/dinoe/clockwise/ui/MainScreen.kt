@@ -2,14 +2,14 @@ package com.dinoe.clockwise.ui
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -44,6 +44,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -63,6 +65,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
+import com.dinoe.clockwise.ui.design.LocalPageArriving
 import com.dinoe.clockwise.update.UpdateViewModel
 
 /** The five tabs, in bar order. */
@@ -73,12 +77,6 @@ internal enum class MainTab(val order: Int) {
     TAGS(3),
     SETTINGS(4),
 }
-
-private const val TAB_TRANSITION_MILLIS = 220
-private const val TAB_FADE_OUT_MILLIS = 120
-
-/** The tab bar's own exit: quick enough to be out of the way before the keyboard settles. */
-private const val TAB_BAR_TRANSITION_MILLIS = 160
 
 /**
  * What a tab label is given back on each side before the policy calls it clipped. The bar gives a
@@ -120,14 +118,16 @@ fun MainScreen(
         bottomBar = {
             AnimatedVisibility(
                 visible = keyboardLayout.tabBarVisible,
+                // The bar is out of the way before the keyboard settles, so the screen that types
+                // has the room and a finger already on its way to a key is not blocked by it.
                 enter = slideInVertically(
-                    animationSpec = tween(TAB_BAR_TRANSITION_MILLIS),
+                    animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
                     initialOffsetY = { height -> height },
-                ) + fadeIn(tween(TAB_BAR_TRANSITION_MILLIS)),
+                ) + fadeIn(ClockwiseMotion.tween(ClockwiseMotion.Short)),
                 exit = slideOutVertically(
-                    animationSpec = tween(TAB_BAR_TRANSITION_MILLIS),
+                    animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
                     targetOffsetY = { height -> height },
-                ) + fadeOut(tween(TAB_BAR_TRANSITION_MILLIS)),
+                ) + fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Short)),
             ) {
                 TabBar(selected = selectedTab, onSelect = { selectedTab = it })
             }
@@ -179,49 +179,61 @@ fun MainScreen(
                             .fillMaxSize()
                             .clipToBounds(),
                         transitionSpec = {
-                            // Material's tab change: the incoming page grows in while the outgoing
-                            // one fades, so the bar stays put and only the page changes.
-                            val enter = fadeIn(tween(TAB_TRANSITION_MILLIS)) +
-                                scaleIn(
-                                    animationSpec = tween(
-                                        durationMillis = TAB_TRANSITION_MILLIS,
-                                        easing = FastOutSlowInEasing,
-                                    ),
-                                    initialScale = 0.96f,
-                                )
-                            val exit = fadeOut(tween(TAB_FADE_OUT_MILLIS))
-                            enter togetherWith exit
+                            // The bar order is the reader's map of left and right, so a tab that
+                            // sits further right in the bar arrives from the right: the page moves
+                            // the way the finger did, and the bar itself never moves.
+                            ClockwiseMotion.pagePush(
+                                forward = targetState.order > initialState.order,
+                            )
                         },
                         label = "mainTabTransition",
                     ) { tab ->
-                        when (tab) {
-                            MainTab.ALARM -> AlarmScreen(
-                                onOpenEvent = { eventId ->
-                                    pendingEditEventId = eventId
-                                    selectedTab = MainTab.CALENDAR
-                                },
-                            )
+                        // A page replacement moves, it does not fade, so the incoming page has to be
+                        // opaque enough to cover the one it replaces as it slides in. Settings paints
+                        // no background of its own and the tags page's outer box does not either, so
+                        // the paper under every page is set here, once, where the pages swap.
+                        //
+                        // The page is still travelling in until its own enter transition has finished:
+                        // this content's visibility transition sits at PreEnter while the push runs and
+                        // at Visible once it has landed, so the two states differing is exactly "not
+                        // settled yet" — and nothing inside a travelling page may animate on its own.
+                        val arriving = transition.currentState != transition.targetState
+                        CompositionLocalProvider(LocalPageArriving provides arriving) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Clockwise.colors.paper),
+                            ) {
+                                when (tab) {
+                                    MainTab.ALARM -> AlarmScreen(
+                                        onOpenEvent = { eventId ->
+                                            pendingEditEventId = eventId
+                                            selectedTab = MainTab.CALENDAR
+                                        },
+                                    )
 
-                            MainTab.AI -> AiScreen(
-                                onOpenSettings = {
-                                    openAiSettingsRequest = true
-                                    selectedTab = MainTab.SETTINGS
-                                },
-                            )
+                                    MainTab.AI -> AiScreen(
+                                        onOpenSettings = {
+                                            openAiSettingsRequest = true
+                                            selectedTab = MainTab.SETTINGS
+                                        },
+                                    )
 
-                            MainTab.TAGS -> TagsScreen()
-                            MainTab.SETTINGS -> SettingsScreen(
-                                openAiSettingsRequest = openAiSettingsRequest,
-                                onOpenAiSettingsRequestHandled = {
-                                    openAiSettingsRequest = false
-                                },
-                                openUpdateRequest = openUpdateRequest,
-                                onOpenUpdateRequestHandled = { openUpdateRequest = false },
-                            )
-                            MainTab.CALENDAR -> CalendarScreen(
-                                pendingEventId = pendingEditEventId,
-                                onPendingEventConsumed = { pendingEditEventId = null },
-                            )
+                                    MainTab.TAGS -> TagsScreen()
+                                    MainTab.SETTINGS -> SettingsScreen(
+                                        openAiSettingsRequest = openAiSettingsRequest,
+                                        onOpenAiSettingsRequestHandled = {
+                                            openAiSettingsRequest = false
+                                        },
+                                        openUpdateRequest = openUpdateRequest,
+                                        onOpenUpdateRequestHandled = { openUpdateRequest = false },
+                                    )
+                                    MainTab.CALENDAR -> CalendarScreen(
+                                        pendingEventId = pendingEditEventId,
+                                        onPendingEventConsumed = { pendingEditEventId = null },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -236,6 +248,10 @@ fun MainScreen(
  *
  * The strip is the way to the page: the whole row is the target, and only the dismissal is a second
  * control of its own.
+ *
+ * It grows into the space it needs instead of appearing over the page: a strip that popped in would
+ * push the calendar down in a single frame, and the reader would lose the place the motion was
+ * supposed to keep.
  */
 @Composable
 private fun UpdateBanner(
@@ -243,7 +259,39 @@ private fun UpdateBanner(
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    if (version == null) return
+    // Dismissing clears the version, so the strip remembers its last words: without them it would
+    // collapse as an empty row instead of as the message the reader just read.
+    var lastVersion by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(version) {
+        if (version != null) lastVersion = version
+    }
+    AnimatedVisibility(
+        visible = version != null,
+        enter = expandVertically(
+            animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+            expandFrom = Alignment.Top,
+        ) + fadeIn(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+        // Out quickly: a strip that lingers after it was dismissed would hold the page down for a
+        // gesture the reader has already finished.
+        exit = shrinkVertically(
+            animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+            shrinkTowards = Alignment.Top,
+        ) + fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+    ) {
+        val shownVersion = version ?: lastVersion
+        if (shownVersion != null) {
+            UpdateBannerRow(version = shownVersion, onOpen = onOpen, onDismiss = onDismiss)
+        }
+    }
+}
+
+/** The strip itself; it keeps the last announced version on screen while the strip leaves. */
+@Composable
+private fun UpdateBannerRow(
+    version: String,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = Clockwise.colors
     val type = Clockwise.type
     Row(
@@ -357,8 +405,25 @@ private fun rememberTabLabelMode(cellWidthDp: Float): TabLabelMode {
 
 @Composable
 private fun TabIcon(tab: MainTab, active: Boolean) {
-    val modifier = Modifier.size(22.dp)
-    val tint = if (active) Clockwise.colors.ink else Clockwise.colors.inkMuted
+    val colors = Clockwise.colors
+    // The bar answers the tap twice: the ink darkens and the mark grows a little. Both are drawn
+    // over the 22 dp icon, so the cell keeps its size and the labels do not shuffle sideways.
+    val tint by animateColorAsState(
+        targetValue = if (active) colors.ink else colors.inkMuted,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "tabIconTint",
+    )
+    val scale = animateFloatAsState(
+        targetValue = if (active) 1.12f else 1f,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "tabIconScale",
+    )
+    val modifier = Modifier
+        .size(22.dp)
+        .graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        }
     when (tab) {
         MainTab.CALENDAR -> Icon(Icons.Filled.DateRange, null, tint = tint, modifier = modifier)
         MainTab.ALARM -> Icon(Icons.Filled.Notifications, null, tint = tint, modifier = modifier)

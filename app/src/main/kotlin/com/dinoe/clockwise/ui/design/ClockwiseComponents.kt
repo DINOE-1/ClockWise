@@ -1,7 +1,10 @@
 package com.dinoe.clockwise.ui.design
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -40,10 +43,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
@@ -56,6 +61,12 @@ import androidx.compose.ui.unit.dp
  * The top of a screen: what this screen is, with its controls on the same line. It behaves like a
  * Material top app bar — porcelain behind, no printed rule — so the content below it scrolls under
  * a surface instead of under a border.
+ *
+ * A header whose title is itself the thing that moves — a month that slides the way the arrow was
+ * pressed — owns that movement through [titleContent], which takes the title's place in the same
+ * column. The alternative is to copy this chrome into the screen that needs the motion, and a
+ * second definition of the app's header is what makes two screens stop looking like one instrument.
+ * Everything around the slot stays this component's: the ink, the overline above it and the height.
  */
 @Composable
 fun ClockwiseScreenHeader(
@@ -64,6 +75,7 @@ fun ClockwiseScreenHeader(
     overline: String? = null,
     titleStyle: TextStyle? = null,
     leading: (@Composable () -> Unit)? = null,
+    titleContent: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val colors = Clockwise.colors
@@ -91,15 +103,21 @@ fun ClockwiseScreenHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = title,
-                style = titleStyle ?: MaterialTheme.typography.headlineSmall,
-                color = colors.ink,
-                // Two lines, not one: a locale whose month name is longer than the phone is wide
-                // wraps instead of truncating, and the header's minimum height still holds.
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (titleContent != null) {
+                // The caller draws the title, so it can move it; the slot is here, after the
+                // overline, because the title's place is this component's to define.
+                titleContent()
+            } else {
+                Text(
+                    text = title,
+                    style = titleStyle ?: MaterialTheme.typography.headlineSmall,
+                    color = colors.ink,
+                    // Two lines, not one: a locale whose month name is longer than the phone is wide
+                    // wraps instead of truncating, and the header's minimum height still holds.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -161,25 +179,40 @@ fun TimetableRow(
 ) {
     val colors = Clockwise.colors
     val haptics = LocalHapticFeedback.current
+    val press = rememberClockwisePress()
+    // The fill is the row's state, not its answer to a tap: a row that switched from one tone to
+    // the other in a frame looked like it had been redrawn, so the tone travels instead — the reader
+    // sees the selection move onto the row that they just chose.
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) colors.wash else colors.surfaceLow,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "timetableRowFill",
+    )
     val interactive = when {
-        onClick != null || onLongClick != null -> modifier.combinedClickable(
-            onClick = onClick ?: {},
-            // A long press is the app's hidden verb; the buzz is what tells the reader the press
-            // registered before the sheet they did not expect appears.
-            onLongClick = onLongClick?.let { longClick ->
-                {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    longClick()
-                }
-            },
-        )
+        onClick != null || onLongClick != null -> modifier
+            // The scale is a layer over the whole row, so the row keeps its height, its padding and
+            // its touch target while it is held.
+            .pressScale(press = press, pressedScale = 0.985f)
+            .combinedClickable(
+                interactionSource = press.interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick ?: {},
+                // A long press is the app's hidden verb; the buzz is what tells the reader the press
+                // registered before the sheet they did not expect appears.
+                onLongClick = onLongClick?.let { longClick ->
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longClick()
+                    }
+                },
+            )
 
         else -> modifier
     }
     Surface(
         modifier = interactive.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = if (selected) colors.wash else colors.surfaceLow,
+        color = containerColor,
         contentColor = colors.ink,
     ) {
         Row(
@@ -230,7 +263,10 @@ fun EmptyNotice(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            // Empty arrives once, when the reader reaches the place with nothing in it; a notice that
+            // was already there on the first frame reads as part of the page and gets no attention.
+            .clockwiseAppear(),
         shape = MaterialTheme.shapes.large,
         color = colors.surfaceLow,
         contentColor = colors.ink,
@@ -270,18 +306,31 @@ fun ClockwiseAddFab(
     modifier: Modifier = Modifier,
 ) {
     val colors = Clockwise.colors
+    val press = rememberClockwisePress()
+    // The plus turns while it is held: this is the app's only create verb, and the rotation is the
+    // one place movement is allowed to overshoot — the finger is still on the button, so a physical
+    // answer reads as confirmation rather than as decoration.
+    val rotation = animateFloatAsState(
+        targetValue = if (press.isPressed) 90f else 0f,
+        animationSpec = ClockwiseMotion.tactile(),
+        label = "addIconRotation",
+    )
     FloatingActionButton(
         onClick = onClick,
         // The whole 56 dp is the tap target, comfortably above the 48 dp floor.
-        modifier = modifier.size(56.dp),
+        modifier = modifier
+            .size(56.dp)
+            .pressScale(press = press),
         shape = MaterialTheme.shapes.large,
         containerColor = colors.ink,
         contentColor = MaterialTheme.colorScheme.onPrimary,
         elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+        interactionSource = press.interactionSource,
     ) {
         Icon(
             imageVector = Icons.Filled.Add,
             contentDescription = contentDescription,
+            modifier = Modifier.graphicsLayer { rotationZ = rotation.value },
         )
     }
 }
@@ -301,9 +350,14 @@ fun InkButton(
     enabled: Boolean = true,
 ) {
     val colors = Clockwise.colors
+    val press = rememberClockwisePress()
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            // The pill is drawn smaller while it is held; its 48 dp height and padding stay, so the
+            // finger keeps the target it pressed.
+            .pressScale(press = press),
         enabled = enabled,
         shape = MaterialTheme.shapes.extraLarge,
         colors = ButtonDefaults.buttonColors(
@@ -313,6 +367,7 @@ fun InkButton(
             disabledContentColor = colors.inkFaint,
         ),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        interactionSource = press.interactionSource,
     ) {
         Text(text = text, style = MaterialTheme.typography.labelLarge)
     }
@@ -327,9 +382,12 @@ fun QuietButton(
     enabled: Boolean = true,
 ) {
     val colors = Clockwise.colors
+    val press = rememberClockwisePress()
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pressScale(press = press),
         enabled = enabled,
         shape = MaterialTheme.shapes.extraLarge,
         border = BorderStroke(1.dp, colors.ruleStrong),
@@ -338,6 +396,7 @@ fun QuietButton(
             disabledContentColor = colors.inkFaint,
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        interactionSource = press.interactionSource,
     ) {
         Text(text = text, style = MaterialTheme.typography.labelLarge)
     }
@@ -352,9 +411,12 @@ fun DangerButton(
     enabled: Boolean = true,
 ) {
     val colors = Clockwise.colors
+    val press = rememberClockwisePress()
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .pressScale(press = press),
         enabled = enabled,
         shape = MaterialTheme.shapes.extraLarge,
         colors = ButtonDefaults.buttonColors(
@@ -364,6 +426,7 @@ fun DangerButton(
             disabledContentColor = colors.inkFaint,
         ),
         contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+        interactionSource = press.interactionSource,
     ) {
         Text(text = text, style = MaterialTheme.typography.labelLarge)
     }
@@ -381,10 +444,24 @@ fun ClockwiseCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = Clockwise.colors
+    val press = rememberClockwisePress()
+    // A card is only a control when it was given something to do; a static panel must not answer a
+    // press it cannot act on.
+    val clickModifier = if (onClick != null) {
+        Modifier
+            .pressScale(press = press)
+            .clickable(
+                interactionSource = press.interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+    } else {
+        Modifier
+    }
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+            .then(clickModifier),
         shape = MaterialTheme.shapes.large,
         color = color ?: colors.surfaceLow,
         contentColor = colors.ink,

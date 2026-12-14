@@ -1,5 +1,8 @@
 package com.dinoe.clockwise.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,10 +29,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,6 +48,7 @@ import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.MAX_TAGS_PER_ITEM
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 
 /**
  * Twelve tag hues around the wheel from clay red to brown, at medium chroma and mid lightness so a
@@ -207,6 +213,25 @@ private fun ColorSwatch(
     onClick: () -> Unit,
 ) {
     val colors = Clockwise.colors
+    // The ring carries the choice, so it thickens and turns to the signal colour over a spring
+    // rather than blinking: a pick from a row of twelve should answer the tap it heard.
+    val ringWidth by animateDpAsState(
+        targetValue = if (selected) 2.dp else 1.dp,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "swatchRingWidth",
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (selected) colors.signal else colors.rule,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "swatchRingColor",
+    )
+    // The tick grows out of the middle of the swatch on the same spring. It is always composed and
+    // drawn at zero, so an unselected swatch costs no layout and loses no touch area.
+    val tick by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "swatchTick",
+    )
     Box(
         modifier = Modifier
             .size(TouchFloorDp.dp)
@@ -220,21 +245,21 @@ private fun ColorSwatch(
                 .size(28.dp)
                 .clip(CircleShape)
                 .background(color)
-                .border(
-                    width = if (selected) 2.dp else 1.dp,
-                    color = if (selected) colors.signal else colors.rule,
-                    shape = CircleShape,
-                ),
+                .border(width = ringWidth, color = ringColor, shape = CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) {
-                Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = colors.paper,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = null,
+                tint = colors.paper,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer {
+                        scaleX = tick
+                        scaleY = tick
+                        alpha = tick
+                    },
+            )
         }
     }
 }

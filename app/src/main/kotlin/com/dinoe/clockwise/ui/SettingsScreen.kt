@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,12 +81,14 @@ import com.dinoe.clockwise.update.UpdateViewModel
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseCard
 import com.dinoe.clockwise.ui.design.ClockwiseColors
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
 import com.dinoe.clockwise.ui.design.EnamelLight
 import com.dinoe.clockwise.ui.design.GraphiteNight
 import com.dinoe.clockwise.ui.design.GruvboxDial
 import com.dinoe.clockwise.ui.design.Rule
 import com.dinoe.clockwise.ui.design.SectionLabel
+import com.dinoe.clockwise.ui.design.settled
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -591,12 +594,29 @@ internal fun SelectableOptionRow(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    // Picking an option paints it: the wash and the label arrive on a quick tween instead of
+    // appearing under the finger, which read as the list being rebuilt rather than one choice made.
+    //
+    // The stored preference can land a few frames after this page is composed, and the rows would
+    // then wash their selection in under a page that is still travelling — a light wash at partial
+    // alpha over the dark surface, read as every row being pressed at once. So the tween is snapped
+    // while the page is arriving and kept as it is once the row is on settled ground.
+    val rowColor by animateColorAsState(
+        targetValue = if (selected) colors.wash else Color.Transparent,
+        animationSpec = ClockwiseMotion.settled(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+        label = "optionRowWash",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) colors.ink else colors.inkMuted,
+        animationSpec = ClockwiseMotion.settled(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+        label = "optionRowLabel",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp, vertical = 2.dp)
             .clip(MaterialTheme.shapes.large)
-            .background(if (selected) colors.wash else Color.Transparent)
+            .background(rowColor)
             .selectable(
                 selected = selected,
                 role = Role.RadioButton,
@@ -618,7 +638,7 @@ internal fun SelectableOptionRow(
         Text(
             text = label,
             style = type.body,
-            color = if (selected) colors.ink else colors.inkMuted,
+            color = labelColor,
             modifier = Modifier.weight(1f),
         )
         if (specimen.isNotEmpty()) {

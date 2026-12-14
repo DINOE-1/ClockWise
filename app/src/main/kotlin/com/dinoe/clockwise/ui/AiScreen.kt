@@ -3,6 +3,17 @@ package com.dinoe.clockwise.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,13 +67,20 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
+import androidx.compose.runtime.toMutableStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -96,11 +114,13 @@ import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseBottomSheet
 import com.dinoe.clockwise.ui.design.ClockwiseCard
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
 import com.dinoe.clockwise.ui.design.DangerButton
 import com.dinoe.clockwise.ui.design.InkButton
 import com.dinoe.clockwise.ui.design.QuietButton
 import com.dinoe.clockwise.ui.design.Rule
+import com.dinoe.clockwise.ui.design.clockwiseAppear
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -115,6 +135,15 @@ private val AiGutter = 16.dp
 
 /** Separator for the parts of one docket line: a printed slash, not a middot. */
 private const val PART_SEPARATOR = " / "
+
+/**
+ * Saves the ids the transcript has already shown. A conversation is a run of numbers, so the one
+ * thing an entrance has to survive a configuration change is a flat list of them.
+ */
+private val ShownIdsSaver: Saver<SnapshotStateList<Long>, Any> = listSaver(
+    save = { it.toList() },
+    restore = { it.toMutableStateList() },
+)
 
 /** Conversation bubbles: fully rounded, the tail corner tightened toward the speaker. */
 private val UserBubbleShape = RoundedCornerShape(
@@ -156,6 +185,30 @@ fun AiScreen(
         stringResource(R.string.ai_subtitle_unconfigured)
     }
     val messages = viewModel.items
+    // A LazyColumn throws away the composition of a row the reader scrolls past, so an entrance
+    // held only inside the row would play again on the way back and again after a rotation. What
+    // has already been shown is therefore the screen's own state, saved with the screen; each row
+    // then decides once, on the frame it first composes, whether it is an arrival.
+    val shownIds = rememberSaveable(saver = ShownIdsSaver) {
+        mutableStateListOf<Long>().apply { addAll(messages.map { it.id }) }
+    }
+    val transcriptIds = messages.map { it.id }
+    val newIds = transcriptIds.filterNot { it in shownIds }
+    // One message is appended to a transcript that is already on screen; a transcript that arrives
+    // whole is a restore or a switch between chats, and a page being repainted is not a page
+    // arriving. So only a lone new id earns the entrance.
+    val singleArrival = newIds.size == 1
+    LaunchedEffect(transcriptIds) {
+        // Everything but a lone new message is accounted for at once. The lone one stays out of
+        // the ledger until its row has played it, because the row that carries it is often
+        // composed a frame or two late — by the scroll that brings it into view.
+        val kept = if (singleArrival) newIds.single() else null
+        val accounted = transcriptIds.filterNot { it == kept }
+        if (shownIds.toList() != accounted) {
+            shownIds.clear()
+            shownIds.addAll(accounted)
+        }
+    }
     val pendingPreview = rememberChatThumbnail(
         cache = viewModel.thumbnails,
         base64 = viewModel.pendingImage?.previewBase64,
@@ -281,31 +334,50 @@ fun AiScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         items(messages, key = { it.id }) { item ->
-                            when (item) {
-                                is AiChatItem.User -> UserMessage(
-                                    text = item.text,
-                                    image = item.image,
-                                    thumbnails = viewModel.thumbnails,
-                                )
-                                is AiChatItem.Assistant -> AssistantMessage(item.text)
-                                is AiChatItem.Notice -> NoticeMessage(item.text)
-                                is AiChatItem.Error -> ErrorMessage(
-                                    text = item.text,
-                                    retryable = item.retryable,
-                                    onRetry = viewModel::retry,
-                                )
+                            // Held for the life of the row: a recomposition while the row is
+                            // still rising must not take its modifier away, and a row the reader
+                            // scrolls back to must not be handed a second one.
+                            val arriving = remember(item.id) {
+                                singleArrival && newIds.first() == item.id
+                            }
+                            if (arriving) {
+                                // Recorded once the row has been given its entrance, not when the
+                                // message was added: that is what scrolling back finds already
+                                // accounted for.
+                                SideEffect {
+                                    if (item.id !in shownIds) shownIds.add(item.id)
+                                }
+                            }
+                            Box(
+                                modifier = if (arriving) Modifier.clockwiseAppear() else Modifier,
+                            ) {
+                                when (item) {
+                                    is AiChatItem.User -> UserMessage(
+                                        text = item.text,
+                                        image = item.image,
+                                        thumbnails = viewModel.thumbnails,
+                                    )
+                                    is AiChatItem.Assistant -> AssistantMessage(item.text)
+                                    is AiChatItem.Notice -> NoticeMessage(item.text)
+                                    is AiChatItem.Error -> ErrorMessage(
+                                        text = item.text,
+                                        retryable = item.retryable,
+                                        onRetry = viewModel::retry,
+                                    )
 
-                                is AiChatItem.Proposal -> ProposalCard(
-                                    item = item,
-                                    busy = viewModel.isBusy && item.state == ProposalState.PENDING,
-                                    allTags = allTags,
-                                    timePickerStyle = timePickerStyle,
-                                    onConfirm = viewModel::confirmProposal,
-                                    onCancel = viewModel::cancelProposal,
-                                    onUpdateAlarm = viewModel::updateAlarmDraft,
-                                    onUpdateAlarmStack = viewModel::updateAlarmStackDraft,
-                                    onUpdateEvent = viewModel::updateEventDraft,
-                                )
+                                    is AiChatItem.Proposal -> ProposalCard(
+                                        item = item,
+                                        busy = viewModel.isBusy &&
+                                            item.state == ProposalState.PENDING,
+                                        allTags = allTags,
+                                        timePickerStyle = timePickerStyle,
+                                        onConfirm = viewModel::confirmProposal,
+                                        onCancel = viewModel::cancelProposal,
+                                        onUpdateAlarm = viewModel::updateAlarmDraft,
+                                        onUpdateAlarmStack = viewModel::updateAlarmStackDraft,
+                                        onUpdateEvent = viewModel::updateEventDraft,
+                                    )
+                                }
                             }
                         }
                         if (viewModel.isBusy && !viewModel.hasPendingProposal) {
@@ -512,11 +584,15 @@ private fun AiEmptyState(
             modifier = Modifier.padding(horizontal = AiGutter),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            examples.forEach { example ->
+            // The prompts arrive one after the other instead of all at once, so the eye follows
+            // the column down. This is not a lazy list: each card is composed once and plays its
+            // entrance once.
+            examples.forEachIndexed { index, example ->
                 ExampleCard(
                     text = example,
                     enabled = !needsSetup,
                     onClick = { onExample(example) },
+                    modifier = Modifier.clockwiseAppear(delayMillis = index * 60),
                 )
             }
         }
@@ -537,10 +613,15 @@ private fun AiEmptyState(
 
 /** One example prompt: a full-width tappable card with a chevron. */
 @Composable
-private fun ExampleCard(text: String, enabled: Boolean, onClick: () -> Unit) {
+private fun ExampleCard(
+    text: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = Clockwise.colors
     val type = Clockwise.type
-    ClockwiseCard(onClick = if (enabled) onClick else null) {
+    ClockwiseCard(modifier = modifier, onClick = if (enabled) onClick else null) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -572,7 +653,10 @@ private fun AiSetupStrip(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
-    ClockwiseCard(modifier = modifier, color = colors.surfaceContainer) {
+    ClockwiseCard(
+        modifier = modifier.clockwiseAppear(),
+        color = colors.surfaceContainer,
+    ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(
                 text = stringResource(R.string.ai_setup_title),
@@ -600,6 +684,15 @@ private fun UserMessage(text: String, image: String?, thumbnails: ChatThumbnailC
     val type = Clockwise.type
     val thumbnail = rememberChatThumbnail(cache = thumbnails, base64 = image)
     val bitmap = thumbnail.bitmapOrNull
+    // A stored picture is decoded after the bubble that carries it, so the bubble is already on
+    // screen when the bitmap lands; fading it in keeps the photograph from appearing over text
+    // the reader is already reading. A message whose bitmap is ready on its first frame starts at
+    // full strength and does not animate.
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (bitmap != null) 1f else 0f,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+        label = "userImageAlpha",
+    )
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.End,
@@ -620,7 +713,8 @@ private fun UserMessage(text: String, image: String?, thumbnails: ChatThumbnailC
                         contentDescription = stringResource(R.string.ai_image_attached),
                         modifier = Modifier
                             .width(imageWidth)
-                            .clip(MaterialTheme.shapes.small),
+                            .clip(MaterialTheme.shapes.small)
+                            .alpha(imageAlpha),
                         contentScale = ContentScale.Fit,
                     )
                 } else if (thumbnail.isLoading) {
@@ -747,11 +841,19 @@ private fun BusyRow(status: String?) {
             color = colors.ink,
             trackColor = colors.rule,
         )
-        Text(
-            text = status ?: stringResource(R.string.ai_status_thinking),
-            style = type.bodySmall,
-            color = colors.inkMuted,
-        )
+        // The model reports what it is doing in the same place; a line that is overwritten in a
+        // frame reads as a flicker. The old step clears before the next one is painted.
+        AnimatedContent(
+            targetState = status ?: stringResource(R.string.ai_status_thinking),
+            transitionSpec = { ClockwiseMotion.fadeThrough(ClockwiseMotion.Short) },
+            label = "busyStatus",
+        ) { line ->
+            Text(
+                text = line,
+                style = type.bodySmall,
+                color = colors.inkMuted,
+            )
+        }
     }
 }
 
@@ -1039,17 +1141,30 @@ private fun ProposalStateChip(state: ProposalState) {
         ProposalState.CANCELLED -> stringResource(R.string.ai_proposal_cancelled)
         ProposalState.PENDING -> stringResource(R.string.ai_ui_proposal_pending)
     }
+    // A filed proposal is not a proposal that was redrawn: the wash travels to the colour of the
+    // new state while the label is replaced inside it.
+    val containerColor by animateColorAsState(
+        targetValue = if (state == ProposalState.CANCELLED) colors.washSignal else colors.wash,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "proposalChipColor",
+    )
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
-        color = if (state == ProposalState.CANCELLED) colors.washSignal else colors.wash,
+        color = containerColor,
         contentColor = colors.ink,
     ) {
-        Text(
-            text = text,
-            style = Clockwise.type.label,
-            maxLines = 1,
+        AnimatedContent(
+            targetState = text,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-        )
+            transitionSpec = { ClockwiseMotion.fadeThrough(ClockwiseMotion.Quick) },
+            label = "proposalChipLabel",
+        ) { label ->
+            Text(
+                text = label,
+                style = Clockwise.type.label,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -1547,13 +1662,28 @@ private fun AiInputBar(
                     .imePadding()
                     .padding(horizontal = AiGutter, vertical = 10.dp),
             ) {
-                if (imagePreview != null || imageLoading) {
-                    AttachmentPreview(
-                        image = imagePreview,
-                        loading = imageLoading,
-                        onRemove = onRemoveImage,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
+                // The strip grows into the composer and shrinks back out of it: a picture that
+                // appeared in a frame read as the field being redrawn. The gap travels with the
+                // strip, so the keys below keep their 8 dp whether or not anything is attached.
+                AnimatedVisibility(
+                    visible = imagePreview != null || imageLoading,
+                    enter = expandVertically(
+                        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+                        expandFrom = Alignment.Top,
+                    ) + fadeIn(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+                    exit = shrinkVertically(
+                        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+                        shrinkTowards = Alignment.Top,
+                    ) + fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+                ) {
+                    Column {
+                        AttachmentPreview(
+                            image = imagePreview,
+                            loading = imageLoading,
+                            onRemove = onRemoveImage,
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
                 }
                 Row(verticalAlignment = Alignment.Bottom) {
                     FilledIconButton(
@@ -1631,22 +1761,55 @@ private fun AiInputBar(
                             disabledContentColor = colors.inkFaint,
                         ),
                     ) {
-                        if (isBusy && !pendingProposal) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = stringResource(R.string.ai_stop),
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = stringResource(R.string.ai_send),
-                            )
+                        // The same key answers a press by becoming the other key. Swapping the
+                        // glyph in a frame moved nothing, so the press had no visible answer.
+                        AnimatedContent(
+                            targetState = isBusy && !pendingProposal,
+                            transitionSpec = {
+                                (
+                                    fadeIn(ClockwiseMotion.tween(ClockwiseMotion.Quick)) +
+                                        scaleIn(
+                                            animationSpec = ClockwiseMotion.snappy(),
+                                            initialScale = 0.6f,
+                                        )
+                                    ).togetherWith(
+                                    fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Quick)) +
+                                        scaleOut(
+                                            animationSpec = ClockwiseMotion.snappy(),
+                                            targetScale = 0.6f,
+                                        ),
+                                )
+                            },
+                            label = "sendKeyGlyph",
+                        ) { stopping ->
+                            if (stopping) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.ai_stop),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = stringResource(R.string.ai_send),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/**
+ * The last picture the attachment strip was given. The strip stays composed for the length of
+ * its retract, but the composer clears the attachment the moment it is removed; holding the last
+ * picture is what lets a photograph leave the way it arrived instead of being replaced by an
+ * empty frame on its way out.
+ */
+private class LastAttachment {
+    var image: ImageBitmap? = null
+    var loading: Boolean = false
 }
 
 @Composable
@@ -1657,6 +1820,13 @@ private fun AttachmentPreview(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    val last = remember { LastAttachment() }
+    if (image != null || loading) {
+        last.image = image
+        last.loading = loading
+    }
+    val picture = last.image
+    val processing = last.loading
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1671,15 +1841,15 @@ private fun AttachmentPreview(
                 .background(colors.wash),
             contentAlignment = Alignment.Center,
         ) {
-            if (loading) {
+            if (processing) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     strokeWidth = 2.dp,
                     color = colors.inkMuted,
                 )
-            } else if (image != null) {
+            } else if (picture != null) {
                 Image(
-                    bitmap = image,
+                    bitmap = picture,
                     contentDescription = stringResource(R.string.ai_image_attached),
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
@@ -1688,13 +1858,13 @@ private fun AttachmentPreview(
         }
         Text(
             text = stringResource(
-                if (loading) R.string.ai_image_processing else R.string.ai_image_ready,
+                if (processing) R.string.ai_image_processing else R.string.ai_image_ready,
             ),
             style = type.bodySmall,
             color = colors.inkMuted,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onRemove, enabled = !loading, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = onRemove, enabled = !processing, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = Icons.Filled.Close,
                 contentDescription = stringResource(R.string.ai_image_remove),
@@ -1767,6 +1937,7 @@ private fun SessionsDialog(
                     items(sessions, key = { it.id }) { session ->
                         SessionRow(
                             session = session,
+                            modifier = Modifier.animateItem(),
                             active = session.id == activeSessionId,
                             enabled = !busy,
                             onOpen = {
@@ -1834,6 +2005,7 @@ private fun SessionRow(
     onOpen: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -1841,7 +2013,7 @@ private fun SessionRow(
         stringResource(R.string.ai_sessions_default_title)
     }
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onOpen)
             .padding(vertical = 10.dp),

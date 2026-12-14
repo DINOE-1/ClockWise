@@ -5,9 +5,17 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -83,7 +91,9 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -113,6 +123,7 @@ import com.dinoe.clockwise.data.EventDraftRules
 import com.dinoe.clockwise.data.RecurrenceRule
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.ClockwiseAddFab
 import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
 import com.dinoe.clockwise.ui.design.ClockwiseTextField
@@ -156,6 +167,19 @@ private val WeekdayHeaderBottomPadding = 6.dp
 
 /** The room the selected day's list keeps under the grid, in dp; below this the week takes over. */
 private const val SelectedDayFloorDp = 96f
+
+/**
+ * The now dot's breath: a full rise and fall takes 1.6 s, so each direction is half of that. Slow
+ * enough to read as a live mark rather than as a warning, which is what the day's own clock wants —
+ * one signal colour that has something to say.
+ */
+private const val NowPulseHalfCycleMillis = 800
+private const val NowPulseMaxScale = 1.35f
+private const val NowPulseMinAlpha = 0.55f
+
+/** The draft block's answer to a finger: a size it can feel, and an outline inside its own ink. */
+private const val DraftHeldScale = 1.02f
+private val DraftHeldOutlineWidth = 2.dp
 
 /**
  * The screen header's real chrome, mirroring `ClockwiseScreenHeader`: 20 dp before the title, 6 dp
@@ -297,41 +321,59 @@ fun CalendarScreen(
                         },
                         onToday = viewModel::selectToday,
                     )
-                    when (viewMode) {
-                        ViewMode.MONTH -> MonthView(
-                            displayedMonth = displayedMonth,
-                            selectedDate = selectedDate,
-                            eventsByDay = eventsByDay,
-                            eventTags = eventTagMap,
-                            landscape = landscape,
-                            onDaySelected = viewModel::selectDate,
-                            onEditRequested = { eventToEdit = it },
-                            onDeleteRequested = { eventToDelete = it },
-                            modifier = Modifier.weight(1f),
-                        )
+                    // The three views are siblings of one question — how much of the calendar the
+                    // reader wants to see — so the switch fades through rather than sliding: the
+                    // control that chose it did not move, and a page that arrived from a side would
+                    // claim a direction the segmented switch never pointed in.
+                    //
+                    // The weight stays here, on the container: it is the space between the header and
+                    // the tab bar that the chosen view fills, and each branch asks for all of it. The
+                    // clip keeps a taller outgoing view from drawing over what is below it.
+                    AnimatedContent(
+                        targetState = viewMode,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds(),
+                        transitionSpec = { ClockwiseMotion.fadeThrough() },
+                        label = "calendarViewMode",
+                    ) { mode ->
+                        when (mode) {
+                            ViewMode.MONTH -> MonthView(
+                                displayedMonth = displayedMonth,
+                                selectedDate = selectedDate,
+                                eventsByDay = eventsByDay,
+                                eventTags = eventTagMap,
+                                landscape = landscape,
+                                onDaySelected = viewModel::selectDate,
+                                onEditRequested = { eventToEdit = it },
+                                onDeleteRequested = { eventToDelete = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
 
-                        ViewMode.WEEK -> WeekView(
-                            selectedDate = selectedDate,
-                            eventsByDay = eventsByDay,
-                            eventTags = eventTagMap,
-                            onDayOpened = { date ->
-                                viewModel.selectDate(date)
-                                viewModel.viewMode = ViewMode.DAY
-                            },
-                            onEditRequested = { eventToEdit = it },
-                            onDeleteRequested = { eventToDelete = it },
-                            modifier = Modifier.weight(1f),
-                        )
+                            ViewMode.WEEK -> WeekView(
+                                selectedDate = selectedDate,
+                                eventsByDay = eventsByDay,
+                                eventTags = eventTagMap,
+                                onDayOpened = { date ->
+                                    viewModel.selectDate(date)
+                                    viewModel.viewMode = ViewMode.DAY
+                                },
+                                onEditRequested = { eventToEdit = it },
+                                onDeleteRequested = { eventToDelete = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
 
-                        ViewMode.DAY -> DayTimelineView(
-                            date = selectedDate,
-                            events = selectedDayEvents,
-                            eventTags = eventTagMap,
-                            snapMinutes = snapInterval,
-                            onEditRequested = { eventToEdit = it },
-                            onDeleteRequested = { eventToDelete = it },
-                            modifier = Modifier.weight(1f),
-                        )
+                            ViewMode.DAY -> DayTimelineView(
+                                date = selectedDate,
+                                events = selectedDayEvents,
+                                eventTags = eventTagMap,
+                                snapMinutes = snapInterval,
+                                onEditRequested = { eventToEdit = it },
+                                onDeleteRequested = { eventToDelete = it },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                     }
                 }
             }
@@ -543,6 +585,14 @@ private fun CalendarHeader(
         displayedMonth.format(monthFormatter)
     }
 
+    // The period the title states, as one number both modes can compare: the next arrow always
+    // asks for a later period than the one on screen, whatever the view is counting in.
+    val periodKey = if (isWeek) {
+        weekRange(selectedDate.toEpochDay()).first
+    } else {
+        displayedMonth.atDay(1).toEpochDay()
+    }
+
     // The title's two candidate sizes. A date range is longer than a month name, so the week
     // already states itself one size down, and its own step is the next declared one below.
     val normalTitleStyle = if (isWeek) type.headline else type.display
@@ -597,6 +647,32 @@ private fun CalendarHeader(
                 title = title,
                 overline = selectedDate.format(dayFormatter),
                 titleStyle = titleStyle,
+                titleContent = {
+                    // The title is the period the arrows move through, so it travels the way the
+                    // arrow was pressed: a later period arrives from the right, an earlier one from
+                    // the left. The overline above it is the selected day, which no arrow changes,
+                    // so it stays where it is — and the title keeps the default title's two-line
+                    // contract below, so a long month name still wraps instead of truncating and the
+                    // header's height never changes because the swap dropped a line.
+                    AnimatedContent(
+                        targetState = periodKey to title,
+                        modifier = Modifier.fillMaxWidth(),
+                        transitionSpec = {
+                            ClockwiseMotion.slideThrough(
+                                forward = targetState.first > initialState.first,
+                            )
+                        },
+                        label = "calendarTitle",
+                    ) { state ->
+                        Text(
+                            text = state.second,
+                            style = titleStyle,
+                            color = colors.ink,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                },
                 actions = {
                     // "today" out of the control row leaves the segments the room their labels
                     // need; it is not lost, it moves within thumb reach of the same header.
@@ -700,7 +776,6 @@ private fun MonthView(
 ) {
     val today = LocalDate.now()
     val gridRange = monthGridRange(displayedMonth)
-    val gridStart = LocalDate.ofEpochDay(gridRange.first)
     val weekRows = ((gridRange.last - gridRange.first + 1) / 7).toInt()
     val dayEvents = eventsByDay[selectedDate.toEpochDay()].orEmpty()
     val weekdayHeaderHeight = rememberWeekdayHeaderHeight()
@@ -747,13 +822,11 @@ private fun MonthView(
                     )
                     Column(modifier = Modifier.fillMaxSize()) {
                         WeekdayHeader(horizontalPadding = gridPadding)
-                        MonthGrid(
-                            gridStart = gridStart,
+                        MonthGridPages(
                             displayedMonth = displayedMonth,
                             selectedDate = selectedDate,
                             today = today,
                             eventsByDay = eventsByDay,
-                            weekRows = weekRows,
                             // A rotated phone keeps the full-size day: the pane scrolls instead.
                             cellHeight = rowHeightDp.dp,
                             horizontalPadding = gridPadding,
@@ -783,13 +856,11 @@ private fun MonthView(
             val gridPadding = monthGridHorizontalPaddingDp(maxWidth.value).dp
             Column(modifier = Modifier.fillMaxSize()) {
                 WeekdayHeader(horizontalPadding = gridPadding)
-                MonthGrid(
-                    gridStart = gridStart,
+                MonthGridPages(
                     displayedMonth = displayedMonth,
                     selectedDate = selectedDate,
                     today = today,
                     eventsByDay = eventsByDay,
-                    weekRows = weekRows,
                     cellHeight = rowHeightDp.dp,
                     horizontalPadding = gridPadding,
                     scrollable = gridScrolls,
@@ -808,6 +879,56 @@ private fun MonthView(
                 )
             }
         }
+    }
+}
+
+/**
+ * The grid, keyed on the month it shows.
+ *
+ * The arrow that changes the month sits to the left or the right of the title, so the page slides
+ * the way the arrow was pressed: the reader's gesture and the grid's movement name the same
+ * direction, and the month they left is off the side they came from rather than gone in a frame.
+ *
+ * Only the grid travels. The weekday header above it names the columns and never moves, and the
+ * height still comes from the metrics the layout policies already chose — a month that needs five
+ * rows and one that needs six animate their container instead of snapping the day list under them.
+ */
+@Composable
+private fun MonthGridPages(
+    displayedMonth: YearMonth,
+    selectedDate: LocalDate,
+    today: LocalDate,
+    eventsByDay: Map<Long, List<Event>>,
+    cellHeight: Dp,
+    horizontalPadding: Dp,
+    scrollable: Boolean,
+    onDaySelected: (LocalDate) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedContent(
+        targetState = displayedMonth,
+        modifier = modifier,
+        transitionSpec = {
+            // A later month is what the right arrow asked for, so it arrives from the right.
+            ClockwiseMotion.slideThrough(forward = targetState > initialState)
+        },
+        label = "monthGridPage",
+    ) { month ->
+        // Each page lays out its own month: the page leaving is still the month it was, even while
+        // the page arriving is already drawing the next one's rows.
+        val range = monthGridRange(month)
+        MonthGrid(
+            gridStart = LocalDate.ofEpochDay(range.first),
+            displayedMonth = month,
+            selectedDate = selectedDate,
+            today = today,
+            eventsByDay = eventsByDay,
+            weekRows = ((range.last - range.first + 1) / 7).toInt(),
+            cellHeight = cellHeight,
+            horizontalPadding = horizontalPadding,
+            scrollable = scrollable,
+            onDaySelected = onDaySelected,
+        )
     }
 }
 
@@ -931,10 +1052,19 @@ private fun SelectedDayEvents(
         // On an empty day the header above already names the date; repeating it here would only
         // spend height the notice needs at the largest text scale.
         if (!emptyDay) {
-            SectionLabel(
-                text = date.format(dayFormatter),
-                meta = pluralStringResource(R.plurals.day_event_count, events.size, events.size),
-            )
+            // The count lives inside the label row, so the row is what crossfades when the number
+            // changes: a count that swapped in a frame read as the list being rebuilt rather than
+            // as one more event arriving on the day already open.
+            AnimatedContent(
+                targetState = events.size,
+                transitionSpec = { ClockwiseMotion.fadeThrough() },
+                label = "selectedDayCount",
+            ) { count ->
+                SectionLabel(
+                    text = date.format(dayFormatter),
+                    meta = pluralStringResource(R.plurals.day_event_count, count, count),
+                )
+            }
         }
         if (emptyDay) {
             // The notice is the whole content of this pane — a sentence, no action: the screen's
@@ -974,6 +1104,10 @@ private fun SelectedDayEvents(
                         event = event,
                         tags = eventTags[event.id].orEmpty(),
                         timeGutter = timeGutter,
+                        // A row that is still on both days slides to where it now sits, so a day
+                        // change reads as the list re-sorting itself rather than as one list being
+                        // replaced by another.
+                        modifier = Modifier.animateItem(),
                         onClick = { onEditRequested(event) },
                         onDeleteRequested = { onDeleteRequested(event) },
                     )
@@ -996,12 +1130,31 @@ private fun DayCell(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
-    val numberColor = when {
-        isToday -> colors.signal
-        isSelected -> colors.ink
-        !inDisplayedMonth -> colors.inkFaint
-        else -> colors.ink
-    }
+    // The numeral's tone follows the selection instead of being repainted with it: a colour that
+    // swaps in one frame reads as a redraw, and this is the cell the reader is looking at because
+    // they tapped it.
+    val numberColor by animateColorAsState(
+        targetValue = when {
+            isToday -> colors.signal
+            isSelected -> colors.ink
+            !inDisplayedMonth -> colors.inkFaint
+            else -> colors.ink
+        },
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "dayCellNumeral",
+    )
+    // The mark grows under the numeral rather than the cell growing around it: the cell's height is
+    // what the month grid measured, so it keeps it and only the wash moves.
+    val selectionScale by animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "dayCellSelection",
+    )
+    val eventDotScale by animateFloatAsState(
+        targetValue = if (hasEvent) 1f else 0f,
+        animationSpec = ClockwiseMotion.snappy(),
+        label = "dayCellEventDot",
+    )
     val markerSize = 4.dp
     val fullDateFormatter = rememberLocalizedDateFormatter(FormatStyle.FULL)
     val selectedLabel = stringResource(R.string.day_cell_selected)
@@ -1044,12 +1197,21 @@ private fun DayCell(
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Box(
-                modifier = Modifier
-                    .size(SelectedDayMarkSize)
-                    .clip(CircleShape)
-                    .then(if (isSelected) Modifier.background(colors.wash) else Modifier),
+                modifier = Modifier.size(SelectedDayMarkSize),
                 contentAlignment = Alignment.Center,
             ) {
+                // Drawn behind the numeral and scaled on its own layer: the day's number never moves
+                // while the mark it sits on arrives.
+                Box(
+                    modifier = Modifier
+                        .size(SelectedDayMarkSize)
+                        .graphicsLayer {
+                            scaleX = selectionScale
+                            scaleY = selectionScale
+                        }
+                        .clip(CircleShape)
+                        .background(colors.wash),
+                )
                 Text(
                     text = date.dayOfMonth.toString(),
                     color = numberColor,
@@ -1057,20 +1219,24 @@ private fun DayCell(
                     maxLines = 1,
                 )
             }
+            // The dot keeps its slot whether or not the day has events: a marker that appeared with
+            // its own height would move every numeral in the row each time a day gained an event.
             Box(
                 modifier = Modifier
                     .padding(top = 2.dp)
                     .size(markerSize),
                 contentAlignment = Alignment.Center,
             ) {
-                if (hasEvent) {
-                    Box(
-                        modifier = Modifier
-                            .size(markerSize)
-                            .clip(CircleShape)
-                            .background(colors.ink),
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .size(markerSize)
+                        .graphicsLayer {
+                            scaleX = eventDotScale
+                            scaleY = eventDotScale
+                        }
+                        .clip(CircleShape)
+                        .background(colors.ink),
+                )
             }
         }
     }
@@ -1420,6 +1586,33 @@ private fun TimelineContent(
 
                 if (date == LocalDate.now()) {
                     val nowSeconds = LocalTime.now().toSecondOfDay()
+                    // The dot breathes while this day is on screen: it is the one mark on the axis
+                    // that is true of the clock rather than of something the reader drew, and a
+                    // still dot reads as another printed rule. It pulses on its own layer, so the
+                    // 2 dp line stays where it was drawn and nothing under the day re-measures.
+                    val breath = rememberInfiniteTransition(label = "nowLine")
+                    val breathScale by breath.animateFloat(
+                        initialValue = 1f,
+                        targetValue = NowPulseMaxScale,
+                        animationSpec = infiniteRepeatable(
+                            animation = ClockwiseMotion.tween<Float>(
+                                durationMillis = NowPulseHalfCycleMillis,
+                            ),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "nowLineScale",
+                    )
+                    val breathAlpha by breath.animateFloat(
+                        initialValue = 1f,
+                        targetValue = NowPulseMinAlpha,
+                        animationSpec = infiniteRepeatable(
+                            animation = ClockwiseMotion.tween<Float>(
+                                durationMillis = NowPulseHalfCycleMillis,
+                            ),
+                            repeatMode = RepeatMode.Reverse,
+                        ),
+                        label = "nowLineAlpha",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1430,6 +1623,11 @@ private fun TimelineContent(
                             modifier = Modifier
                                 .offset(x = (-3).dp)
                                 .size(6.dp)
+                                .graphicsLayer {
+                                    scaleX = breathScale
+                                    scaleY = breathScale
+                                    alpha = breathAlpha
+                                }
                                 .clip(CircleShape)
                                 .background(colors.signal),
                         )
@@ -1460,6 +1658,21 @@ private fun DraftEventBlock(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    // The draft is the one block the reader is moving, so it is the one block allowed to say so.
+    // It answers the finger that is on it, not the drag's effect: the pointer-down state that stops
+    // the timeline scrolling already knows when the finger arrived, so the held look rides on it and
+    // returns to rest in the same finally that hands the scroll back.
+    var held by remember { mutableStateOf(false) }
+    val heldScale by animateFloatAsState(
+        targetValue = if (held) DraftHeldScale else 1f,
+        animationSpec = ClockwiseMotion.gentle(),
+        label = "draftHeldScale",
+    )
+    val heldOutline by animateFloatAsState(
+        targetValue = if (held) 1f else 0f,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "draftHeldOutline",
+    )
     val latestStart = rememberUpdatedState(startSeconds)
     val latestEnd = rememberUpdatedState(endSeconds)
     val latestSnap = rememberUpdatedState(snapMinutes)
@@ -1468,14 +1681,29 @@ private fun DraftEventBlock(
 
     Box(
         modifier = modifier
+            // Both halves of the held state are paint: a layer scale and a stroke inside the block's
+            // own bounds. The span the drag maths divides and the size the caller measured stay
+            // exactly what they were, so lifting the finger leaves nothing to settle.
+            .graphicsLayer {
+                scaleX = heldScale
+                scaleY = heldScale
+            }
             .clip(MaterialTheme.shapes.small)
             .background(colors.ink)
+            // Paper inside the ink: the only tone in the palette that reads against this fill, and
+            // it is drawn on the card rather than around it, so the outline cannot grow the block.
+            .border(
+                width = DraftHeldOutlineWidth,
+                color = colors.paper.copy(alpha = heldOutline),
+                shape = MaterialTheme.shapes.small,
+            )
             .pointerInput(Unit) { detectTapGestures { } }
             // Stop the timeline scrolling from the moment the finger lands on the draft, so the
             // drag moves the block instead of sliding the paper under it.
             .pointerInput(Unit) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false)
+                    held = true
                     onPointerDownChange(true)
                     try {
                         do {
@@ -1483,6 +1711,7 @@ private fun DraftEventBlock(
                         } while (pointer.changes.any { it.pressed })
                     } finally {
                         onPointerDownChange(false)
+                        held = false
                     }
                 }
             }
@@ -1627,6 +1856,7 @@ private fun EventRow(
     event: Event,
     tags: List<Tag>,
     timeGutter: Dp,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onDeleteRequested: () -> Unit,
 ) {
@@ -1635,6 +1865,7 @@ private fun EventRow(
     val endLabel = eventEndLabel(event)
     val gutterLabel = eventStartLabel(event)
     TimetableRow(
+        modifier = modifier,
         gutterWidth = timeGutter,
         onClick = onClick,
         onLongClick = onDeleteRequested,

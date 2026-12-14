@@ -84,10 +84,14 @@ class AlarmViewModel(private val deps: AlarmDeps) : ViewModel() {
             TimePickerStyle.WHEEL,
         )
 
-    val alarmGroups: StateFlow<List<AlarmGroup>> =
+    /**
+     * The alarms, grouped. `null` means the first query has not answered yet, which is not the same
+     * as having no alarms: the screen must not print "no alarms" while the list is merely unanswered.
+     */
+    val alarmGroups: StateFlow<List<AlarmGroup>?> =
         combine(alarmDao.observeAll(), eventDao.observeAll()) { alarms, events ->
             buildAlarmGroups(alarms, events)
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     var expandedGroupKeys: Set<String> by mutableStateOf(emptySet())
         private set

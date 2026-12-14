@@ -4,6 +4,9 @@ import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.annotation.StringRes
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,12 +60,14 @@ import com.dinoe.clockwise.R
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseCard
 import com.dinoe.clockwise.ui.design.ClockwiseColors
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.EnamelLight
 import com.dinoe.clockwise.ui.design.GraphiteNight
 import com.dinoe.clockwise.ui.design.GruvboxDial
 import com.dinoe.clockwise.ui.design.InkButton
 import com.dinoe.clockwise.ui.design.QuietButton
 import com.dinoe.clockwise.ui.design.SectionLabel
+import com.dinoe.clockwise.ui.design.clockwiseAppear
 import kotlinx.coroutines.launch
 
 private const val PREFERENCES_NAME = "onboarding"
@@ -165,6 +170,9 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                 .fillMaxWidth()
                 .weight(1f),
         ) { page ->
+            // The page beside the visible one is composed before the reader sees it; only the
+            // current page is allowed to play an entrance, so it is not spent off screen.
+            val isCurrentPage = page == pagerState.currentPage
             if (page == 0) {
                 SetupPage(
                     themeMode = themeMode,
@@ -179,11 +187,13 @@ fun OnboardingScreen(onFinish: () -> Unit) {
                             activity?.recreate()
                         }
                     },
+                    active = isCurrentPage,
                 )
             } else {
                 TutorialPage(
                     page = tutorialPages[page - 1],
                     showSwipeHint = page < pageCount - 1,
+                    active = isCurrentPage,
                 )
             }
         }
@@ -196,6 +206,20 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     }
 }
 
+/**
+ * The entrance a page plays when it becomes the page on screen.
+ *
+ * A pager composes the page beside the visible one before the reader ever sees it, so an entrance
+ * that started at composition would be over by the time the page arrived, and would play again for
+ * a page that was disposed and composed anew. The modifier is therefore only present while the page
+ * is current: off screen the content is drawn plainly, and the stagger runs from the moment the
+ * swipe passes the halfway point. Dropping it on the way out is also what lets the entrance replay
+ * when the reader returns to this page later.
+ */
+@Composable
+private fun Modifier.pageEntrance(active: Boolean, delayMillis: Int = 0): Modifier =
+    if (active) clockwiseAppear(delayMillis = delayMillis) else this
+
 /** Running head: the page progress as an ink bar, and the way out. */
 @Composable
 private fun ManualHeader(
@@ -204,6 +228,13 @@ private fun ManualHeader(
     onSkip: () -> Unit,
 ) {
     val colors = Clockwise.colors
+    // A page read is progress made: the bar travels to the new fraction, so swiping and tapping
+    // "next" are the same movement on the same instrument.
+    val progressFraction by animateFloatAsState(
+        targetValue = pageNumber.toFloat() / pageCount,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Medium),
+        label = "manualProgress",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -212,7 +243,7 @@ private fun ManualHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LinearProgressIndicator(
-            progress = { pageNumber.toFloat() / pageCount },
+            progress = { progressFraction },
             modifier = Modifier
                 .weight(1f)
                 .height(6.dp)
@@ -258,13 +289,29 @@ private fun ManualFooter(
                 onClick = onBack,
             )
         }
-        InkButton(
-            text = stringResource(
-                if (isLastPage) R.string.onboarding_start else R.string.onboarding_next,
-            ),
-            onClick = onNext,
-            modifier = Modifier.weight(1f),
-        )
+        // The pill is the same in both states, so it is drawn once behind the swap: two pills
+        // fading through each other in the same place would dim the page's one action to half ink,
+        // and it is the verb, not the button, that changes.
+        Box(modifier = Modifier.weight(1f)) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(colors.ink, MaterialTheme.shapes.extraLarge),
+            )
+            AnimatedContent(
+                targetState = isLastPage,
+                transitionSpec = { ClockwiseMotion.fadeThrough(ClockwiseMotion.Short) },
+                label = "footerAction",
+            ) { last ->
+                InkButton(
+                    text = stringResource(
+                        if (last) R.string.onboarding_start else R.string.onboarding_next,
+                    ),
+                    onClick = onNext,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
     }
 }
 
@@ -274,6 +321,7 @@ private fun SetupPage(
     language: AppLanguage,
     onThemeSelected: (ThemeMode) -> Unit,
     onLanguageSelected: (AppLanguage) -> Unit,
+    active: Boolean,
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -284,21 +332,27 @@ private fun SetupPage(
             .verticalScroll(rememberScrollState())
             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
     ) {
+        // The page arrives in the order it is read: heading, then the sentence, then the looks to
+        // pick from, and only once it is the page on screen.
         Text(
             text = stringResource(R.string.onboarding_setup_title),
             style = type.headline,
             color = colors.ink,
+            modifier = Modifier.pageEntrance(active),
         )
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = stringResource(R.string.onb_setup_body),
             style = type.body,
             color = colors.inkMuted,
+            modifier = Modifier.pageEntrance(active, delayMillis = 60),
         )
 
         SectionLabel(text = stringResource(R.string.settings_section_appearance))
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .pageEntrance(active, delayMillis = 120),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PaletteSwatch(
@@ -373,6 +427,19 @@ private fun PaletteSwatch(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    // The chosen look is painted the way a settings option is: the card's wash and the name under
+    // it arrive on one quick tween. The unselected colour is the card's own default, named here so
+    // the tween has a colour to start from.
+    val cardColor by animateColorAsState(
+        targetValue = if (selected) colors.wash else colors.surfaceLow,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "paletteCard",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) colors.ink else colors.inkMuted,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "paletteLabel",
+    )
     Column(
         modifier = modifier.selectable(
             selected = selected,
@@ -380,7 +447,7 @@ private fun PaletteSwatch(
             onClick = onSelect,
         ),
     ) {
-        ClockwiseCard(color = if (selected) colors.wash else null) {
+        ClockwiseCard(color = cardColor) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -440,7 +507,7 @@ private fun PaletteSwatch(
         Text(
             text = label,
             style = type.label,
-            color = if (selected) colors.ink else colors.inkMuted,
+            color = labelColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
@@ -456,11 +523,23 @@ private fun LanguageOption(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
+    // Picking a language repaints its row and its name on one quick tween, so the choice reads as
+    // made rather than as the page reloading around it.
+    val rowColor by animateColorAsState(
+        targetValue = if (selected) colors.wash else colors.surfaceLow,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "languageRowWash",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) colors.ink else colors.inkMuted,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "languageRowLabel",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .background(if (selected) colors.wash else colors.surfaceLow)
+            .background(rowColor)
             .selectable(
                 selected = selected,
                 role = Role.RadioButton,
@@ -482,13 +561,17 @@ private fun LanguageOption(
         Text(
             text = label,
             style = type.body,
-            color = if (selected) colors.ink else colors.inkMuted,
+            color = labelColor,
         )
     }
 }
 
 @Composable
-private fun TutorialPage(page: OnboardingTutorialPage, showSwipeHint: Boolean) {
+private fun TutorialPage(
+    page: OnboardingTutorialPage,
+    showSwipeHint: Boolean,
+    active: Boolean,
+) {
     val colors = Clockwise.colors
     val type = Clockwise.type
     // Canvas illustrations need the whole card; list illustrations hug their content so the
@@ -512,16 +595,21 @@ private fun TutorialPage(page: OnboardingTutorialPage, showSwipeHint: Boolean) {
                     .heightIn(max = textMaxHeight)
                     .verticalScroll(rememberScrollState()),
             ) {
+                // A page is read top to bottom, so it arrives in that order: the heading, the
+                // sentence, then the illustration card below, and only once the swipe has made this
+                // the current page.
                 Text(
                     text = stringResource(page.titleRes),
                     style = type.headline,
                     color = colors.ink,
+                    modifier = Modifier.pageEntrance(active),
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
                     text = stringResource(page.bodyRes),
                     style = type.body,
                     color = colors.inkMuted,
+                    modifier = Modifier.pageEntrance(active, delayMillis = 60),
                 )
             }
             Spacer(modifier = Modifier.height(22.dp))
@@ -529,6 +617,7 @@ private fun TutorialPage(page: OnboardingTutorialPage, showSwipeHint: Boolean) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (fillsCard) Modifier.weight(1f) else Modifier)
+                    .pageEntrance(active, delayMillis = 120)
                     .clearAndSetSemantics {},
             ) {
                 Box(

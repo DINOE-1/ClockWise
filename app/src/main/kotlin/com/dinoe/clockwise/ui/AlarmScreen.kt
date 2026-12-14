@@ -8,11 +8,21 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -69,6 +79,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalResources
@@ -98,6 +110,7 @@ import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseAddFab
 import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
 import com.dinoe.clockwise.ui.design.ClockwiseBottomSheet
+import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
 import com.dinoe.clockwise.ui.design.DangerButton
 import com.dinoe.clockwise.ui.design.EmptyNotice
@@ -120,8 +133,23 @@ private const val StackPeekLayers = 3
 // enough to read the confirmation, short enough to be gone before the next action.
 private const val SAVED_NOTICE_MILLIS = 3_000L
 
-// Height and chevron animations of a stack; members leave the drawer list after this long.
-private const val STACK_ANIMATION_MILLIS = 220
+// How long a stack's members stay listed after it starts collapsing, so their shrink is seen.
+//
+// The drawer rows settle on ClockwiseMotion.gentle(), a spring with no fixed duration, so this is a
+// conservative bound on how long the movement takes rather than the movement's own length. It must
+// never be shorter than the animation: dropping the group key early would take the shrinking rows
+// out of the list mid-flight, and the collapse would read as a jump instead of as a drawer closing.
+private const val STACK_SETTLE_MILLIS = ClockwiseMotion.Long
+
+// The ring marker breathes at the tempo of the calendar's now line: the app has one pulse, and it
+// belongs to whatever mark is true of the clock rather than of something the reader set.
+private const val RingPulseHalfCycleMillis = 800
+private const val RingPulseMaxScale = 1.35f
+private const val RingPulseMinAlpha = 0.55f
+
+// What the right-hand end of an alarm row carries: the switch that enables it, the checkbox a
+// batch selection puts in the switch's place, or nothing for a member folded into its stack card.
+private enum class AlarmRowControl { Toggle, Selection, None }
 
 internal sealed interface AlarmListItem {
     val key: String
@@ -239,16 +267,22 @@ fun AlarmScreen(
     val fireDateWithYearFormatter = rememberDatePatternFormatter("yMMMdEEEE")
     val alarmTimeGutter = rememberAlarmTimeGutter()
 
-    // The header counts alarms, not rows: a stack folded shut still holds several alarms.
+    // The header counts alarms, not rows: a stack folded shut still holds several alarms. An
+    // unanswered query counts nothing, because it has nothing to count yet.
     val enabledCount = remember(groups) {
-        groups.sumOf { group -> group.alarms.count { it.enabled } }
+        groups.orEmpty().sumOf { group -> group.alarms.count { it.enabled } }
     }
 
     // Keys of the stacks whose drawer rows are growing into or still shrinking out of the list.
     var expandingGroupKeys by remember { mutableStateOf(emptySet<String>()) }
     var collapsingGroupKeys by remember { mutableStateOf(emptySet<String>()) }
     val listItems = remember(groups, expandedGroupKeys, drawerExpansion, collapsingGroupKeys) {
-        buildAlarmListItems(groups, expandedGroupKeys, drawerExpansion, collapsingGroupKeys)
+        buildAlarmListItems(
+            groups = groups.orEmpty(),
+            expandedGroupKeys = expandedGroupKeys,
+            drawerExpansion = drawerExpansion,
+            collapsingGroupKeys = collapsingGroupKeys,
+        )
     }
 
     var showAddDialog by remember { mutableStateOf(false) }
@@ -290,7 +324,9 @@ fun AlarmScreen(
 
     // Alarms can disappear outside this screen (e.g. linked events deleted), so drop stale ids.
     LaunchedEffect(groups) {
-        val currentIds = groups.flatMap { it.alarms }.mapTo(mutableSetOf()) { it.id }
+        // Nothing can be selected before the first answer: there has not been a list to select from.
+        val answered = groups ?: return@LaunchedEffect
+        val currentIds = answered.flatMap { it.alarms }.mapTo(mutableSetOf()) { it.id }
         if (selectedAlarmIds.any { it !in currentIds }) {
             selectedAlarmIds = selectedAlarmIds intersect currentIds
         }
@@ -343,7 +379,7 @@ fun AlarmScreen(
                 expandingGroupKeys = expandingGroupKeys + key
             }
             scope.launch {
-                delay(STACK_ANIMATION_MILLIS.toLong())
+                delay(STACK_SETTLE_MILLIS.toLong())
                 if (collapsing) {
                     collapsingGroupKeys = collapsingGroupKeys - key
                 } else {
@@ -402,7 +438,21 @@ fun AlarmScreen(
         // The app's single create verb, and the two kinds of alarm it can start. A batch selection
         // turns the list into a checklist, so the create verb steps aside.
         floatingActionButton = {
-            if (!selectionMode) {
+            // It shrinks away rather than vanishing: the corner emptying in one frame read as the
+            // button being taken off the screen rather than deferred until the selection ends.
+            AnimatedVisibility(
+                visible = !selectionMode,
+                enter = fadeIn(ClockwiseMotion.tween(ClockwiseMotion.Short)) +
+                    scaleIn(
+                        animationSpec = ClockwiseMotion.snappy(),
+                        initialScale = 0.85f,
+                    ),
+                exit = fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Quick)) +
+                    scaleOut(
+                        animationSpec = ClockwiseMotion.snappy(),
+                        targetScale = 0.85f,
+                    ),
+            ) {
                 Box {
                     ClockwiseAddFab(
                         contentDescription = stringResource(R.string.add_alarm),
@@ -438,109 +488,150 @@ fun AlarmScreen(
                 .padding(innerPadding)
                 .fillMaxSize(),
         ) {
-            if (selectionMode) {
-                AlarmSelectionHeader(
-                    selectedCount = selectedAlarmIds.size,
-                    onClose = exitSelection,
-                    onDelete = { showDeleteSelectionDialog = true },
-                )
-            } else {
-                AlarmHeader(enabledCount = enabledCount)
+            // The header states what the screen is at the moment. Entering a batch selection
+            // changes what the reader is doing, so one header clears before the other arrives
+            // rather than the title changing under a finger that has not lifted yet.
+            AnimatedContent(
+                targetState = selectionMode,
+                transitionSpec = { ClockwiseMotion.fadeThrough() },
+                label = "alarmHeaderSwap",
+            ) { selecting ->
+                if (selecting) {
+                    AlarmSelectionHeader(
+                        selectedCount = selectedAlarmIds.size,
+                        onClose = exitSelection,
+                        onDelete = { showDeleteSelectionDialog = true },
+                    )
+                } else {
+                    AlarmHeader(enabledCount = enabledCount)
+                }
             }
             AlarmRingBanner(
-                groups = groups,
+                groups = groups.orEmpty(),
                 refreshSignal = resumeCount,
                 modifier = Modifier.padding(top = 8.dp),
             )
-            if (permissionStatus.hasAnyIssue) {
+            // The card is a condition, not a fixture: it arrives when a permission goes missing
+            // and leaves when the reader fixes it. Growing and shrinking keeps the list from
+            // jumping to a new place under the row the reader was about to press.
+            AnimatedVisibility(
+                visible = permissionStatus.hasAnyIssue,
+                enter = expandVertically(
+                    animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+                    expandFrom = Alignment.Top,
+                ) + fadeIn(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+                exit = shrinkVertically(
+                    animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Short),
+                    shrinkTowards = Alignment.Top,
+                ) + fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Quick)),
+            ) {
                 AlarmReliabilityCard(
                     status = permissionStatus,
                     onClick = { showPermissionDialog = true },
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }
-            if (listItems.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    EmptyNotice(
-                        title = stringResource(R.string.alarm_empty),
-                        body = stringResource(R.string.alarm_empty_body),
-                    )
-                }
-            } else {
-                LazyColumn(
+            // Until the first query answers there is nothing true to say here. The notice would
+            // claim there are no alarms while the list is merely unanswered, and the list arriving a
+            // few frames later would be a second entrance laid over the page's own travel. So the
+            // slot stays empty until the answer is in, and the swap below only ever replaces
+            // something the reader has already seen.
+            if (groups != null) {
+                // The first alarm turns the notice into a list, and deleting the last one turns it
+                // back. Neither arrives in a frame under the reader's finger: the notice clears before
+                // the list is painted, and the list before the notice, so the change of place is read
+                // as movement instead of as a redraw.
+                AnimatedContent(
+                    targetState = listItems.isEmpty(),
                     modifier = Modifier.fillMaxSize(),
-                    // The floating button sits over the last row's corner, so the list ends above it.
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = ClockwiseAddFabContentClearance,
-                    ),
-                    // Drawer rows bring their own gap, so a row that shrinks out takes it with it.
-                    verticalArrangement = if (drawerExpansion) {
-                        Arrangement.Top
-                    } else {
-                        Arrangement.spacedBy(8.dp)
-                    },
-                ) {
-                    itemsIndexed(listItems, key = { _, item -> item.key }) { index, item ->
-                        // The drawer animates its own height, so let it move the list
-                        // directly instead of chasing it with placement animations.
-                        val itemModifier = when {
-                            !drawerExpansion -> Modifier.animateItem()
-                            index == 0 -> Modifier
-                            else -> Modifier.padding(top = 8.dp)
+                    transitionSpec = { ClockwiseMotion.fadeThrough() },
+                    label = "alarmEmptySwap",
+                ) { empty ->
+                    if (empty) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            EmptyNotice(
+                                title = stringResource(R.string.alarm_empty),
+                                body = stringResource(R.string.alarm_empty_body),
+                            )
                         }
-                        when (item) {
-                            is AlarmListItem.Single -> AlarmRow(
-                                alarm = item.alarm,
-                                tags = alarmTagMap[item.alarm.id].orEmpty(),
-                                timeGutter = alarmTimeGutter,
-                                selecting = selectionMode,
-                                selected = item.alarm.id in selectedAlarmIds,
-                                modifier = itemModifier,
-                                onClick = { onAlarmClick(item.alarm) },
-                                onToggle = { enabled -> viewModel.setEnabled(item.alarm, enabled) },
-                                onLongClick = { onAlarmLongClick(item.alarm) },
-                            )
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            // The floating button sits over the last row's corner, so the list ends
+                            // above it.
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 8.dp,
+                                bottom = ClockwiseAddFabContentClearance,
+                            ),
+                            // Drawer rows bring their own gap, so a row that shrinks out takes it with it.
+                            verticalArrangement = if (drawerExpansion) {
+                                Arrangement.Top
+                            } else {
+                                Arrangement.spacedBy(8.dp)
+                            },
+                        ) {
+                            itemsIndexed(listItems, key = { _, item -> item.key }) { index, item ->
+                                // The drawer animates its own height, so let it move the list
+                                // directly instead of chasing it with placement animations.
+                                val itemModifier = when {
+                                    !drawerExpansion -> Modifier.animateItem()
+                                    index == 0 -> Modifier
+                                    else -> Modifier.padding(top = 8.dp)
+                                }
+                                when (item) {
+                                    is AlarmListItem.Single -> AlarmRow(
+                                        alarm = item.alarm,
+                                        tags = alarmTagMap[item.alarm.id].orEmpty(),
+                                        timeGutter = alarmTimeGutter,
+                                        selecting = selectionMode,
+                                        selected = item.alarm.id in selectedAlarmIds,
+                                        modifier = itemModifier,
+                                        onClick = { onAlarmClick(item.alarm) },
+                                        onToggle = { enabled -> viewModel.setEnabled(item.alarm, enabled) },
+                                        onLongClick = { onAlarmLongClick(item.alarm) },
+                                    )
 
-                            is AlarmListItem.Stack -> AlarmStackCard(
-                                group = item.group,
-                                tags = alarmTagMap[item.group.front.id].orEmpty(),
-                                timeGutter = alarmTimeGutter,
-                                selecting = selectionMode,
-                                selected = item.group.front.id in selectedAlarmIds,
-                                modifier = itemModifier,
-                                expanded = item.group.key in expandedGroupKeys,
-                                onClick = {
-                                    if (selectionMode) {
-                                        val groupIds = item.group.alarms.mapTo(mutableSetOf()) { it.id }
-                                        selectedAlarmIds = if (groupIds.all { it in selectedAlarmIds }) {
-                                            selectedAlarmIds - groupIds
-                                        } else {
-                                            selectedAlarmIds + groupIds
-                                        }
-                                    } else {
-                                        toggleGroup(item.group.key)
-                                    }
-                                },
-                                onToggle = { enabled -> viewModel.setEnabled(item.group.front, enabled) },
-                                onLongClick = { onAlarmLongClick(item.group.front) },
-                            )
+                                    is AlarmListItem.Stack -> AlarmStackCard(
+                                        group = item.group,
+                                        tags = alarmTagMap[item.group.front.id].orEmpty(),
+                                        timeGutter = alarmTimeGutter,
+                                        selecting = selectionMode,
+                                        selected = item.group.front.id in selectedAlarmIds,
+                                        modifier = itemModifier,
+                                        expanded = item.group.key in expandedGroupKeys,
+                                        onClick = {
+                                            if (selectionMode) {
+                                                val groupIds = item.group.alarms.mapTo(mutableSetOf()) { it.id }
+                                                selectedAlarmIds = if (groupIds.all { it in selectedAlarmIds }) {
+                                                    selectedAlarmIds - groupIds
+                                                } else {
+                                                    selectedAlarmIds + groupIds
+                                                }
+                                            } else {
+                                                toggleGroup(item.group.key)
+                                            }
+                                        },
+                                        onToggle = { enabled -> viewModel.setEnabled(item.group.front, enabled) },
+                                        onLongClick = { onAlarmLongClick(item.group.front) },
+                                    )
 
-                            is AlarmListItem.Member -> AlarmMemberRow(
-                                alarm = item.alarm,
-                                tags = alarmTagMap[item.alarm.id].orEmpty(),
-                                timeGutter = alarmTimeGutter,
-                                drawer = drawerExpansion,
-                                expanded = item.groupKey in expandedGroupKeys,
-                                animateIn = item.groupKey in expandingGroupKeys,
-                                selecting = selectionMode,
-                                selected = item.alarm.id in selectedAlarmIds,
-                                onClick = { onAlarmClick(item.alarm) },
-                                onToggle = { enabled -> viewModel.setEnabled(item.alarm, enabled) },
-                                onLongClick = { onAlarmLongClick(item.alarm) },
-                            )
+                                    is AlarmListItem.Member -> AlarmMemberRow(
+                                        alarm = item.alarm,
+                                        tags = alarmTagMap[item.alarm.id].orEmpty(),
+                                        timeGutter = alarmTimeGutter,
+                                        drawer = drawerExpansion,
+                                        expanded = item.groupKey in expandedGroupKeys,
+                                        animateIn = item.groupKey in expandingGroupKeys,
+                                        selecting = selectionMode,
+                                        selected = item.alarm.id in selectedAlarmIds,
+                                        onClick = { onAlarmClick(item.alarm) },
+                                        onToggle = { enabled -> viewModel.setEnabled(item.alarm, enabled) },
+                                        onLongClick = { onAlarmLongClick(item.alarm) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -717,7 +808,8 @@ fun AlarmScreen(
                     text = stringResource(R.string.delete),
                     onClick = {
                         val selected =
-                            groups.flatMap { it.alarms }.filter { it.id in selectedAlarmIds }
+                            groups.orEmpty().flatMap { it.alarms }
+                                .filter { it.id in selectedAlarmIds }
                         viewModel.deleteAlarms(selected)
                         showDeleteSelectionDialog = false
                         exitSelection()
@@ -819,6 +911,29 @@ private fun AlarmRingBanner(
     }
     val nextRingAlarm = remember(groups, now) { groups.nextRingAlarm(now) } ?: return
 
+    // The marker is the one thing on this line that is true of the clock rather than of something
+    // the reader set, so it breathes the way the calendar's now line does — on its own layer, so the
+    // countdown beside it never re-measures while the dot moves.
+    val breath = rememberInfiniteTransition(label = "ringBanner")
+    val breathScale by breath.animateFloat(
+        initialValue = 1f,
+        targetValue = RingPulseMaxScale,
+        animationSpec = infiniteRepeatable(
+            animation = ClockwiseMotion.tween<Float>(durationMillis = RingPulseHalfCycleMillis),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ringBannerScale",
+    )
+    val breathAlpha by breath.animateFloat(
+        initialValue = 1f,
+        targetValue = RingPulseMinAlpha,
+        animationSpec = infiniteRepeatable(
+            animation = ClockwiseMotion.tween<Float>(durationMillis = RingPulseHalfCycleMillis),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "ringBannerAlpha",
+    )
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -833,14 +948,28 @@ private fun AlarmRingBanner(
             Box(
                 modifier = Modifier
                     .size(8.dp)
+                    .graphicsLayer {
+                        scaleX = breathScale
+                        scaleY = breathScale
+                        alpha = breathAlpha
+                    }
                     .background(Clockwise.colors.signal, CircleShape),
             )
-            Text(
-                text = ringBannerText(resources, nextRingAlarm, now),
-                style = Clockwise.type.body,
-                color = Clockwise.colors.ink,
+            // The line is replaced when the next alarm changes hands — a different time, not a
+            // different minute. Counting down on the same alarm only re-reads the words in place,
+            // so only the handover is crossfaded.
+            AnimatedContent(
+                targetState = nextRingAlarm,
+                transitionSpec = { ClockwiseMotion.fadeThrough(ClockwiseMotion.Short) },
                 modifier = Modifier.padding(start = 12.dp),
-            )
+                label = "ringBannerText",
+            ) { alarm ->
+                Text(
+                    text = ringBannerText(resources, alarm, now),
+                    style = Clockwise.type.body,
+                    color = Clockwise.colors.ink,
+                )
+            }
         }
     }
 }
@@ -859,9 +988,11 @@ private fun AlarmStackCard(
     onLongClick: () -> Unit,
 ) {
     val colors = Clockwise.colors
+    // The peek slips are paper the reader is opening, not a page turning on a beat: they come to
+    // rest on the app's settling spring, so a stack of two and a stack of five open as one gesture.
     val expansion by animateFloatAsState(
         targetValue = if (expanded) 1f else 0f,
-        animationSpec = tween(durationMillis = STACK_ANIMATION_MILLIS),
+        animationSpec = ClockwiseMotion.gentle(),
         label = "stackExpansion",
     )
     val peekLayers = minOf(StackPeekLayers, group.alarms.size - 1)
@@ -937,14 +1068,17 @@ private fun LazyItemScope.AlarmMemberRow(
     // or one restored by scrolling, keeps its expanded height.
     var revealed by rememberSaveable { mutableStateOf(!animateIn) }
     LaunchedEffect(expanded) { revealed = expanded }
+    // The height moves on the same spring as the stack's slips, so the drawer and the card it comes
+    // out of agree on how fast a stack opens. STACK_SETTLE_MILLIS outlives this: the row has to stay
+    // listed until the spring has finished, not until a duration has passed.
     AnimatedVisibility(
         visible = revealed,
         enter = expandVertically(
-            animationSpec = tween(durationMillis = STACK_ANIMATION_MILLIS),
+            animationSpec = ClockwiseMotion.gentle(),
             expandFrom = Alignment.Top,
         ),
         exit = shrinkVertically(
-            animationSpec = tween(durationMillis = STACK_ANIMATION_MILLIS),
+            animationSpec = ClockwiseMotion.gentle(),
             shrinkTowards = Alignment.Top,
         ),
     ) {
@@ -1001,9 +1135,30 @@ private fun AlarmRow(
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
-    val timeColor = if (alarm.enabled) colors.ink else colors.inkMuted
-    val nameColor = if (alarm.enabled) colors.ink else colors.inkMuted
-    val metaColor = if (alarm.enabled) colors.inkMuted else colors.inkFaint
+    // An alarm switched off dims instead of losing its ink in a frame: the colour is the row's
+    // state, and a state that changes under the finger should be the switch's answer, not a repaint.
+    val timeColor by animateColorAsState(
+        targetValue = if (alarm.enabled) colors.ink else colors.inkMuted,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "alarmTimeColor",
+    )
+    val nameColor by animateColorAsState(
+        targetValue = if (alarm.enabled) colors.ink else colors.inkMuted,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "alarmNameColor",
+    )
+    val metaColor by animateColorAsState(
+        targetValue = if (alarm.enabled) colors.inkMuted else colors.inkFaint,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "alarmMetaColor",
+    )
+    // The selection outline is drawn at every state so it can travel: applied and removed as a
+    // modifier, it appeared in the same frame as the long press and read as the row being redrawn.
+    val selectionBorder by animateColorAsState(
+        targetValue = if (selected) colors.signal else Color.Transparent,
+        animationSpec = ClockwiseMotion.tween(ClockwiseMotion.Quick),
+        label = "alarmSelectionBorder",
+    )
     val clockFormatter = rememberClockFormatter()
     val fireDateFormatter = rememberDatePatternFormatter("MMMdEEEE")
     val fireDateWithYearFormatter = rememberDatePatternFormatter("yMMMdEEEE")
@@ -1013,11 +1168,7 @@ private fun AlarmRow(
 
     Box(modifier = modifier.fillMaxWidth()) {
         TimetableRow(
-            modifier = if (selected) {
-                Modifier.border(1.5.dp, colors.signal, MaterialTheme.shapes.large)
-            } else {
-                Modifier
-            },
+            modifier = Modifier.border(1.5.dp, selectionBorder, MaterialTheme.shapes.large),
             gutterWidth = timeGutter,
             selected = selected,
             // The time is set in monoLarge, taller than a name-only entry; center the name on it
@@ -1038,18 +1189,46 @@ private fun AlarmRow(
                 )
             },
             trailing = {
-                if (selecting) {
-                    Checkbox(
-                        checked = selected,
-                        onCheckedChange = { onClick() },
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                    )
-                } else if (stackCount == null || stackExpanded) {
-                    Switch(
-                        checked = alarm.enabled,
-                        onCheckedChange = onToggle,
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                    )
+                // The row's control changes hands when a batch selection starts, and only ever one
+                // of them is on the row: the switch clears before the checkbox is painted. Both
+                // keep their own touch target; only the layer arrives smaller.
+                AnimatedContent(
+                    targetState = when {
+                        selecting -> AlarmRowControl.Selection
+                        stackCount == null || stackExpanded -> AlarmRowControl.Toggle
+                        else -> AlarmRowControl.None
+                    },
+                    transitionSpec = {
+                        val enter = fadeIn(
+                            ClockwiseMotion.tween(ClockwiseMotion.Quick),
+                        ) + scaleIn(
+                            animationSpec = ClockwiseMotion.snappy(),
+                            initialScale = 0.6f,
+                        )
+                        val exit = fadeOut(
+                            ClockwiseMotion.tween(ClockwiseMotion.Quick),
+                        ) + scaleOut(
+                            animationSpec = ClockwiseMotion.snappy(),
+                            targetScale = 0.6f,
+                        )
+                        enter togetherWith exit
+                    },
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    label = "alarmRowControl",
+                ) { control ->
+                    when (control) {
+                        AlarmRowControl.Selection -> Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onClick() },
+                        )
+
+                        AlarmRowControl.Toggle -> Switch(
+                            checked = alarm.enabled,
+                            onCheckedChange = onToggle,
+                        )
+
+                        AlarmRowControl.None -> Unit
+                    }
                 }
             },
         ) {
@@ -1094,9 +1273,11 @@ private fun AlarmRow(
                 TagPills(tags = tags, modifier = Modifier.padding(top = 6.dp))
             }
             if (stackCount != null) {
+                // The chevron points with the drawer it belongs to, so it turns on the same spring
+                // the drawer moves on — no separate tempo for a mark that only reports a state.
                 val chevronRotation by animateFloatAsState(
                     targetValue = if (stackExpanded) 180f else 0f,
-                    animationSpec = tween(durationMillis = 220),
+                    animationSpec = ClockwiseMotion.snappy(),
                     label = "stackChevron",
                 )
                 Row(

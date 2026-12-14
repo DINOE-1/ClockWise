@@ -35,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
@@ -52,6 +53,13 @@ import kotlinx.coroutines.launch
 private val WheelItemHeight = 64.dp
 private const val WheelVisibleItems = 3
 private const val WheelLoopCopies = 5_000
+
+/** Two rows out is the edge of the dial; past it every row is drawn the same. */
+private const val WheelFalloffRows = 2f
+
+/** The centre row is full size and full strength, the edge rows are drawn down and held back. */
+private const val WheelEdgeScale = 0.82f
+private const val WheelEdgeAlpha = 0.4f
 
 private val PickerInset = 16.dp
 
@@ -222,6 +230,16 @@ private fun WheelPicker(
     }
     val selectedValue = Math.floorMod(centeredIndex, count)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    // Where the centre line actually falls in the list right now, as a fraction: the whole pixels
+    // are in firstVisibleItemIndex, the part of a row scrolled past it is the offset over one row.
+    // This is what the falloff below reads; the value logic keeps using the rounded index, so a drag
+    // still changes the time exactly where it did.
+    val centerFraction = remember(listState, itemHeightPx) {
+        derivedStateOf {
+            listState.firstVisibleItemIndex +
+                listState.firstVisibleItemScrollOffset / itemHeightPx
+        }
+    }
 
     LaunchedEffect(listState) {
         var lastIndex = listState.firstVisibleItemIndex
@@ -249,7 +267,18 @@ private fun WheelPicker(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(WheelItemHeight),
+                    .height(WheelItemHeight)
+                    // The rows recede by distance, continuously: read in the layer block, so a
+                    // scroll frame re-draws the text instead of recomposing the list.
+                    .graphicsLayer {
+                        val falloff =
+                            (abs(index - centerFraction.value) / WheelFalloffRows)
+                                .coerceIn(0f, 1f)
+                        val scale = 1f - (1f - WheelEdgeScale) * falloff
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = 1f - (1f - WheelEdgeAlpha) * falloff
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

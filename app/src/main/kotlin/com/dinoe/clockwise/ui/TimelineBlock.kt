@@ -1,6 +1,7 @@
 package com.dinoe.clockwise.ui
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
@@ -36,6 +37,8 @@ import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Event
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.ui.design.Clockwise
+import com.dinoe.clockwise.ui.design.pressScale
+import com.dinoe.clockwise.ui.design.rememberClockwisePress
 import java.time.LocalTime
 
 /** The tag stripe printed at the left edge of a timeline block. */
@@ -82,6 +85,9 @@ internal fun TimelineEventBlock(
     val colors = Clockwise.colors
     val type = Clockwise.type
     val haptics = LocalHapticFeedback.current
+    // A block is only a control when it was given something to do; a block the timeline keeps for
+    // scrolling must not answer a press with a scale, or the paper under the finger would look held.
+    val press = rememberClockwisePress()
     val tagColors = tags.mapNotNull { tag -> if (tag.color == 0) null else Color(tag.color) }
     val durationSeconds = (endSeconds - startSeconds).coerceAtLeast(0)
     val timeRange = eventTimeRangeLabel(event)
@@ -100,16 +106,22 @@ internal fun TimelineEventBlock(
     val base = modifier
         .semantics(mergeDescendants = true) { contentDescription = description }
     val interactive = when {
-        onClick != null || onLongClick != null -> base.combinedClickable(
-            onClick = onClick ?: {},
-            // A long press is the app's hidden delete; the buzz says the press registered.
-            onLongClick = onLongClick?.let { longClick ->
-                {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    longClick()
-                }
-            },
-        )
+        onClick != null || onLongClick != null -> base
+            // The scale is a layer over the whole block, so it shrinks the card that was drawn and
+            // leaves the grown touch span that made it reachable exactly as tall as it was.
+            .pressScale(press = press, pressedScale = 0.98f)
+            .combinedClickable(
+                interactionSource = press.interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick ?: {},
+                // A long press is the app's hidden delete; the buzz says the press registered.
+                onLongClick = onLongClick?.let { longClick ->
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        longClick()
+                    }
+                },
+            )
 
         else -> base
     }

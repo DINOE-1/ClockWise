@@ -23,6 +23,9 @@ enum class UpdateStatus {
     /** The APK download failed; the page offers to retry it. */
     DOWNLOAD_FAILED,
 
+    /** The downloaded APK failed the security check; the page offers to retry it. */
+    VERIFY_FAILED,
+
     /** The system refused the install; the page offers the release page instead. */
     INSTALL_FAILED,
 
@@ -32,7 +35,10 @@ enum class UpdateStatus {
 
     /** True when the page is reporting that something did not work. */
     val isFailure: Boolean
-        get() = this == CHECK_FAILED || this == DOWNLOAD_FAILED || this == INSTALL_FAILED
+        get() = this == CHECK_FAILED ||
+            this == DOWNLOAD_FAILED ||
+            this == VERIFY_FAILED ||
+            this == INSTALL_FAILED
 }
 
 /** The one action the page offers beside its status. */
@@ -69,6 +75,12 @@ sealed interface UpdatePhase {
 
     /** The APK of [version] could not be downloaded. */
     data class DOWNLOAD_FAILED(val version: String) : UpdatePhase
+
+    /**
+     * The downloaded APK of [version] failed package-name or signing-certificate verification and
+     * was deleted before installation.
+     */
+    data class VERIFICATION_FAILED(val version: String) : UpdatePhase
 
     /**
      * The system reported the update as installed. A successful self-update restarts the app, so this
@@ -146,6 +158,12 @@ fun updatePageState(phase: UpdatePhase, isDevBuild: Boolean): UpdatePageState {
 
         is UpdatePhase.DOWNLOAD_FAILED -> UpdatePageState(
             status = UpdateStatus.DOWNLOAD_FAILED,
+            action = UpdateAction.DOWNLOAD_INSTALL,
+            version = phase.version,
+        )
+
+        is UpdatePhase.VERIFICATION_FAILED -> UpdatePageState(
+            status = UpdateStatus.VERIFY_FAILED,
             action = UpdateAction.DOWNLOAD_INSTALL,
             version = phase.version,
         )

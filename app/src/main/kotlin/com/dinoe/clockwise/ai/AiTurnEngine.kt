@@ -77,6 +77,7 @@ sealed interface TurnEvent {
         val reasoningContent: String?,
         val readSummary: String?,
         val dynamicContext: String?,
+        val suggestions: List<String> = emptyList(),
     ) : TurnEvent
 
     data class Failed(val failure: TurnFailure) : TurnEvent
@@ -266,12 +267,16 @@ class AiTurnEngine(
                 val summary = readSummary
                 readSummary = null
                 phase = TurnPhase.IDLE
+                // The model writes its follow-up suggestions inside the reply; the marker line
+                // never reaches the transcript.
+                val parsed = AiSuggestionParser.parse(assistantText)
                 emit(
                     TurnEvent.Finished(
-                        answer = assistantText,
+                        answer = parsed.text,
                         reasoningContent = completion.reasoningContent,
                         readSummary = summary,
                         dynamicContext = frozenDynamicContext,
+                        suggestions = parsed.suggestions,
                     ),
                 )
                 return
@@ -285,8 +290,12 @@ class AiTurnEngine(
                     AiTokenBudget.truncateChars(it, AiTokenBudget.MAX_TURN_REASONING_CHARS)
                 },
             )
-            if (assistantText.isNotEmpty()) {
-                emit(TurnEvent.AssistantText(assistantText))
+            // A tool round may still end with a marker; the raw text stays in the turn, only the
+            // visible part reaches the transcript, and a reply that was nothing but the marker is
+            // not worth a bubble.
+            val visibleText = AiSuggestionParser.strip(assistantText)
+            if (visibleText.isNotEmpty()) {
+                emit(TurnEvent.AssistantText(visibleText))
             }
 
             val readCalls = completion.toolCalls.filter { it.name in AiTools.readTools }

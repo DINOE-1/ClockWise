@@ -7,9 +7,9 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.net.toUri
 import androidx.glance.appwidget.updateAll
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.alarm.AlarmPermissions
 import com.dinoe.clockwise.data.Event
+import com.dinoe.clockwise.di.appGraph
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -78,13 +78,14 @@ internal object WidgetRefresh {
      * time-zone change) goes through here instead, so the alarm covers the rest of today's rows.
      */
     internal suspend fun scheduleNextRefreshFromToday(context: Context) {
-        val app = context.applicationContext as ClockwiseApp
+        val appContext = context.applicationContext
         runCatching {
             val today = LocalDate.now()
             // The same query the refresh receiver arms from: today's rows, plus any multi-day
             // event that started earlier and is still running.
-            val events = app.database.eventDao().getBetween(today.toEpochDay(), today.toEpochDay())
-            scheduleNextRefresh(context = app, now = LocalDateTime.now(), todayEvents = events)
+            val events = appContext.appGraph.database.eventDao()
+                .getBetween(today.toEpochDay(), today.toEpochDay())
+            scheduleNextRefresh(context = appContext, now = LocalDateTime.now(), todayEvents = events)
         }.onFailure { Log.w(TAG, "Unable to arm the widget refresh", it) }
     }
 

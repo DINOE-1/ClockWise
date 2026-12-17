@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_language_restart_note">切换语言后，界面会重新加载。</string>
+    <string name="set_backup_local_only_note">数据只保留在这台设备上，请定期导出备份。</string>
+</resources>

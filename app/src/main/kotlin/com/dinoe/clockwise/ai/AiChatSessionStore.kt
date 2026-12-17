@@ -1,6 +1,5 @@
 package com.dinoe.clockwise.ai
 
-import com.dinoe.clockwise.data.AI_CHAT_SESSION_DEFAULT_TITLE
 import com.dinoe.clockwise.data.AI_CHAT_SESSION_MAX_COUNT
 import com.dinoe.clockwise.data.AI_CHAT_SESSION_RETENTION_MILLIS
 import com.dinoe.clockwise.data.AiChatSession
@@ -25,7 +24,7 @@ data class ChatPersistenceSnapshot(
     val requestCount: Int = 0,
     val promptCacheKey: String? = null,
     val sessionId: Long? = null,
-    val title: String = AI_CHAT_SESSION_DEFAULT_TITLE,
+    val title: String = "",
     val createdAt: Long = 0L,
 )
 
@@ -99,7 +98,7 @@ class AiChatSessionStore(private val dao: AiChatSessionDao) {
         val now = System.currentTimeMillis()
         val row = AiChatSession(
             id = snapshot.sessionId ?: 0L,
-            title = snapshot.title.ifBlank { AI_CHAT_SESSION_DEFAULT_TITLE },
+            title = snapshot.title,
             createdAt = snapshot.createdAt,
             updatedAt = now,
             preview = preview,
@@ -176,7 +175,7 @@ class AiChatSessionStore(private val dao: AiChatSessionDao) {
             val chat = decoded ?: PersistedChat()
             RestoredChatSession(
                 id = row.id,
-                title = row.title.ifBlank { AI_CHAT_SESSION_DEFAULT_TITLE },
+                title = row.title,
                 createdAt = row.createdAt,
                 messages = transcriptOf(chat),
                 turns = chat.turns,

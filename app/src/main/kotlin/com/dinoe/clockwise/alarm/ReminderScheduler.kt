@@ -6,8 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.data.Event
+import com.dinoe.clockwise.di.appGraph
 
 /**
  * Schedules the notification reminders of calendar events. Reminders are one-shot alarms per
@@ -70,7 +70,7 @@ object ReminderScheduler {
         context: Context,
         trigger: ReminderRestorationTrigger = ReminderRestorationTrigger.RECOVERY,
     ) {
-        (context.applicationContext as ClockwiseApp).reminderRestoration.restore(trigger).getOrThrow()
+        context.appGraph.reminderRestoration.restore(trigger).getOrThrow()
     }
 
     /**
@@ -79,7 +79,7 @@ object ReminderScheduler {
      */
     internal suspend fun restoreAllUpcomingReminders(context: Context) {
         val appContext = context.applicationContext
-        val events = (appContext as ClockwiseApp).database.eventDao().getAll()
+        val events = appContext.appGraph.database.eventDao().getAll()
         val now = System.currentTimeMillis()
         events.forEach { event ->
             if (event.reminderMinutes == Event.REMINDER_OFF) return@forEach

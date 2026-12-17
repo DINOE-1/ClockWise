@@ -1,13 +1,14 @@
 package com.dinoe.clockwise.update
 
-import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.dinoe.clockwise.BuildConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -17,26 +18,37 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import okhttp3.OkHttpClient
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Owns the update check, the download and the install for the whole process.
+ * Owns the update check, the download, the verification and the install for the whole process.
+ *
+ * Trust chain, in order:
+ * 1. [UpdateRepository] reads release metadata from GitHub over HTTPS; that metadata (including the
+ *    APK URL and declared size) is trusted to come from the release.
+ * 2. [UpdateDownloader] fetches the asset URL over HTTPS and rejects an HTTP error or a byte count
+ *    that disagrees with Content-Length / the declared asset size.
+ * 3. [ApkVerifier] pins the downloaded APK's package name and signing certificate SHA-256 set to
+ *    the currently installed app. Only [ApkVerificationResult.Verified] reaches the installer; any
+ *    other result deletes the APK and ends in [UpdatePhase.VERIFICATION_FAILED].
+ * 4. [UpdateInstaller] hands the verified file to Android's PackageInstaller, which independently
+ *    enforces the signing certificate. GitHub releases publish no separate checksum, so HTTPS to
+ *    GitHub plus the signature pin are the integrity check against a substituted binary.
  *
  * A process checks on its own at most once: release builds do it when the main shell first appears
  * ([checkOnStartup]), development builds never do, and the automatic check is always throttled so
  * that a restart within a day costs no request. Opening the update page alone starts nothing, which
  * is why nothing here checks in `init`.
  */
-class UpdateViewModel(application: Application) : AndroidViewModel(application) {
-    /** The application context, read on demand so the view model holds no context field. */
-    private val context: Context
-        get() = getApplication<Application>().applicationContext
-    private val client = OkHttpClient()
-    private val store = UpdatesDataStore(context)
-    private val repository = UpdateRepository(client = client, baseUrl = GITHUB_BASE_URL, store = store)
-    private val downloader = UpdateDownloader(client = client)
+class UpdateViewModel(
+    private val context: Context,
+    private val store: UpdateStateStore,
+    private val repository: UpdateRepository,
+    private val downloader: UpdateDownloader,
+    private val apkVerifier: ApkVerifier,
+) : ViewModel() {
 
     private val _phase = MutableStateFlow<UpdatePhase>(UpdatePhase.IDLE)
     private val lastNotifiedVersion = MutableStateFlow<String?>(null)
@@ -139,7 +151,12 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Downloads the available release and hands it to the system installer.
+     * Downloads the available release, verifies it and hands it to the system installer.
+     *
+     * The trust chain is enforced here: after the download completes, [apkVerifier] runs off the
+     * main thread and must return [ApkVerificationResult.Verified] before [UpdateInstaller.install]
+     * can be called. A failed check, or any exception while checking, deletes the downloaded APK and
+     * moves to [UpdatePhase.VERIFICATION_FAILED], which the page shows as a retryable failure.
      *
      * Without the "install unknown apps" permission the system installer would refuse the APK, so
      * this opens that one system setting and stops: the answer arrives with the next [onResumed],
@@ -165,6 +182,18 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
                 },
             ).getOrElse {
                 _phase.value = UpdatePhase.DOWNLOAD_FAILED(release.version.versionName)
+                return@launch
+            }
+            val verification = try {
+                withContext(Dispatchers.IO) { apkVerifier.verify(apk) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            if (verification !is ApkVerificationResult.Verified) {
+                apk.delete()
+                _phase.value = UpdatePhase.VERIFICATION_FAILED(release.version.versionName)
                 return@launch
             }
             // Suspending: the session body streams the APK off the main thread, and the outcome
@@ -242,7 +271,6 @@ class UpdateViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private companion object {
-        const val GITHUB_BASE_URL = "https://api.github.com"
         const val DOWNLOAD_DIRECTORY = "updates"
 
         /** The process-wide latch behind [checkOnStartup]; a restart is a new process. */

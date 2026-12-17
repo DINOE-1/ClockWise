@@ -11,8 +11,15 @@ import java.io.IOException
 /**
  * Downloads the APK of a release into a directory the caller owns, usually the app cache.
  *
+ * Trust boundary: this layer assumes the release metadata came from GitHub over HTTPS and fetches
+ * the asset URL from that metadata over OkHttp's default HTTPS trust (system CA store). It checks
+ * that the request succeeded and that the received byte count matches both the HTTP Content-Length
+ * (when known) and the release asset size (when declared), but it does not verify a checksum or a
+ * signature: GitHub releases publish no separate hash. The package-name and signer-certificate pin
+ * belongs to [ApkVerifier], which [UpdateViewModel] runs before installation.
+ *
  * Nothing here touches Android, so the download is testable against MockWebServer on the JVM; the
- * cache directory is supplied by [UpdateInstaller]'s caller.
+ * cache directory is supplied by the caller in [UpdateViewModel].
  */
 class UpdateDownloader(
     private val client: OkHttpClient,
@@ -21,8 +28,12 @@ class UpdateDownloader(
     /**
      * Downloads [asset] into [destDir] and returns the file, or the [IOException] that failed it.
      *
-     * The bytes land in a `.part` file that is only renamed once the response is complete, so a
-     * failed or interrupted download never leaves a truncated APK that could be installed.
+     * The bytes land in a `.part` file that is only renamed once the response is complete and
+     * its size verified: a CDN error or truncated transfer whose byte count differs from the HTTP
+     * Content-Length (when positive) or from [ReleaseAsset.size] (when positive) throws
+     * [IOException], deletes the partial file and returns a failure. A failed or interrupted
+     * download therefore never leaves a truncated APK that could be installed. No checksum or
+     * signature check happens here; see [ApkVerifier].
      *
      * @param onProgress receives the completion percentage, from 0 to 100, in non-decreasing order.
      */
@@ -47,7 +58,8 @@ class UpdateDownloader(
                 if (!response.isSuccessful) {
                     throw IOException("Downloading ${asset.name} failed with HTTP ${response.code}")
                 }
-                val expectedBytes = response.body.contentLength().takeIf { it > 0 }
+                val contentLength = response.body.contentLength()
+                val expectedBytes = contentLength.takeIf { it > 0 }
                     ?: asset.size.takeIf { it > 0 }
                 var written = 0L
                 response.body.byteStream().use { input ->
@@ -69,6 +81,18 @@ class UpdateDownloader(
                             }
                         }
                     }
+                }
+                if (contentLength > 0 && written != contentLength) {
+                    throw IOException(
+                        "Downloading ${asset.name} wrote $written bytes, " +
+                            "expected Content-Length $contentLength",
+                    )
+                }
+                if (asset.size > 0 && written != asset.size) {
+                    throw IOException(
+                        "Downloading ${asset.name} wrote $written bytes, " +
+                            "asset declares ${asset.size}",
+                    )
                 }
             }
             if (!partial.renameTo(destination)) {

@@ -1,20 +1,20 @@
 package com.dinoe.clockwise.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
-import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.data.AppDatabase
 import com.dinoe.clockwise.data.Tag
+import com.dinoe.clockwise.data.TagDao
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class TagsViewModel(application: Application) : AndroidViewModel(application) {
-    private val database = (application as ClockwiseApp).database
-    private val tagDao = database.tagDao()
-
+class TagsViewModel(
+    private val database: AppDatabase,
+    private val tagDao: TagDao,
+) : ViewModel() {
     val tags: StateFlow<List<Tag>> = tagDao.observeAll()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

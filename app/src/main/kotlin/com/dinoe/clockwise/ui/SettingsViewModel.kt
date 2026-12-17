@@ -1,10 +1,9 @@
 package com.dinoe.clockwise.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.ai.AiConfig
+import com.dinoe.clockwise.ai.AiRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -12,11 +11,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-class SettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val preferences = ThemePreferences(application)
-    private val languagePreferences = LanguagePreferences(application)
-    private val aiRepository = (application as ClockwiseApp).aiRepository
-
+class SettingsViewModel(
+    private val preferences: ThemePreferences,
+    private val languagePreferences: LanguagePreferences,
+    private val aiRepository: AiRepository,
+) : ViewModel() {
     private val _language = MutableStateFlow(languagePreferences.language)
     val language: StateFlow<AppLanguage> = _language.asStateFlow()
 

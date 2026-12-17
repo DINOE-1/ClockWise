@@ -23,12 +23,11 @@ import android.provider.Settings
 import android.media.RingtoneManager
 import android.text.format.DateFormat
 import android.util.Log
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.ScheduleResult
+import com.dinoe.clockwise.di.appGraph
 import com.dinoe.clockwise.ui.Extension
-import com.dinoe.clockwise.ui.ExtensionsPreferences
 import com.dinoe.clockwise.ui.withAppLocale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -160,11 +159,11 @@ class AlarmService : Service() {
         // Only now is the alarm actually ringing. A one-shot alarm (including a snooze that has
         // just fired) is disabled here, after startForeground succeeded.
         if (currentOneShot) {
-            val app = application as ClockwiseApp
+            val graph = applicationContext.appGraph
             val id = alarmId
             CoroutineScope(Dispatchers.IO).launch {
                 runCatching {
-                    val dao = app.database.alarmDao()
+                    val dao = graph.database.alarmDao()
                     dao.disableIfNotSnoozed(id)
                 }
             }
@@ -188,10 +187,10 @@ class AlarmService : Service() {
         stopPlayback()
         stopForeground(STOP_FOREGROUND_REMOVE)
 
-        val app = application as ClockwiseApp
+        val graph = applicationContext.appGraph
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val result = app.scheduleWriter.persistSnooze(alarmId, minutes = 10)
+                val result = graph.scheduleWriter.persistSnooze(alarmId, minutes = 10)
                 if (result == null) {
                     // The row is gone; still honour the user's request with a bare snooze ring.
                     AlarmScheduler.scheduleSnooze(
@@ -216,12 +215,12 @@ class AlarmService : Service() {
             stopSelf()
             return
         }
-        val app = application as ClockwiseApp
+        val graph = applicationContext.appGraph
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val alarm = app.database.alarmDao().getById(alarmId)
+                val alarm = graph.database.alarmDao().getById(alarmId)
                 if (alarm?.oneTime == true) {
-                    app.scheduleWriter.deleteAlarm(alarm)
+                    graph.scheduleWriter.deleteAlarm(alarm)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Unable to delete the one-time alarm", e)
@@ -323,7 +322,7 @@ class AlarmService : Service() {
         val subtitle = formatTime(currentTime)
         CoroutineScope(Dispatchers.IO).launch {
             val enabled = runCatching {
-                ExtensionsPreferences(this@AlarmService).enabled.first()
+                applicationContext.appGraph.extensionsPreferences.enabled.first()
             }.getOrDefault(emptySet())
             if (Extension.DEVICE_SUPPORT !in enabled) return@launch
             withContext(Dispatchers.Main) {

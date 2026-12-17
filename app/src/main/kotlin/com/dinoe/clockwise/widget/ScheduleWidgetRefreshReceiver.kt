@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.di.appGraph
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.launch
@@ -18,12 +18,13 @@ import kotlinx.coroutines.launch
 class ScheduleWidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != ACTION_REFRESH) return
-        val app = context.applicationContext as ClockwiseApp
+        val appContext = context.applicationContext
+        val graph = appContext.appGraph
         val pendingResult = goAsync()
-        app.applicationScope.launch {
+        graph.applicationScope.launch {
             try {
-                WidgetRefresh.requestUpdate(app)
-                armNext(app)
+                WidgetRefresh.requestUpdate(appContext)
+                armNext(appContext)
             } finally {
                 pendingResult.finish()
             }
@@ -37,7 +38,7 @@ class ScheduleWidgetRefreshReceiver : BroadcastReceiver() {
         // next refresh (platform tick, or a mutation's port call) will try again. This mirrors the
         // same guard in [WidgetRefresh.scheduleNextRefreshFromToday].
         runCatching {
-            val events = (context.applicationContext as ClockwiseApp).database.eventDao()
+            val events = context.appGraph.database.eventDao()
                 .getBetween(today.toEpochDay(), today.toEpochDay())
             WidgetRefresh.scheduleNextRefresh(
                 context = context,

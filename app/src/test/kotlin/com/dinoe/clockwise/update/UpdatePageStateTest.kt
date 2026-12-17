@@ -75,6 +75,18 @@ class UpdatePageStateTest {
     }
 
     @Test
+    fun aFailedVerificationOffersToRetryTheSameVersion() {
+        val state = updatePageState(
+            phase = UpdatePhase.VERIFICATION_FAILED(version = "1.3.0"),
+            isDevBuild = false,
+        )
+
+        assertEquals(UpdateStatus.VERIFY_FAILED, state.status)
+        assertEquals("1.3.0", state.version)
+        assertEquals(UpdateAction.DOWNLOAD_INSTALL, state.action)
+    }
+
+    @Test
     fun aRejectedInstallOffersTheReleasePageInstead() {
         val state = updatePageState(
             phase = UpdatePhase.INSTALL_REJECTED(

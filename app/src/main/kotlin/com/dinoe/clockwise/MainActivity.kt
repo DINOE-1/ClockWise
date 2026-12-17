@@ -14,13 +14,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.dinoe.clockwise.di.appGraph
 import com.dinoe.clockwise.ui.ApplySystemBarStyle
 import com.dinoe.clockwise.ui.ClockwiseTheme
 import com.dinoe.clockwise.ui.MainScreen
-import com.dinoe.clockwise.ui.OnboardingPreferences
 import com.dinoe.clockwise.ui.OnboardingScreen
 import com.dinoe.clockwise.ui.ThemeMode
-import com.dinoe.clockwise.ui.ThemePreferences
 import com.dinoe.clockwise.ui.withAppLocale
 import com.dinoe.clockwise.widget.WidgetRefresh
 
@@ -38,8 +37,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
         )
-        val themePreferences = ThemePreferences(applicationContext)
-        val onboardingPreferences = OnboardingPreferences(applicationContext)
+        val graph = application.appGraph
+        val themePreferences = graph.themePreferences
+        val onboardingPreferences = graph.onboardingPreferences
         setContent {
             // Start with the platform theme so the first frame never blocks on DataStore.
             val themeMode by themePreferences.mode.collectAsStateWithLifecycle(

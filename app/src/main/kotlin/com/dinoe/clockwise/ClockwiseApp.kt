@@ -5,59 +5,22 @@ import com.dinoe.clockwise.ai.AiRepository
 import com.dinoe.clockwise.alarm.AlarmNotifier
 import com.dinoe.clockwise.alarm.ReminderNotifier
 import com.dinoe.clockwise.alarm.ReminderRestorationCoordinator
-import com.dinoe.clockwise.alarm.ReminderScheduler
-import com.dinoe.clockwise.alarm.SystemAlarmScheduler
-import com.dinoe.clockwise.alarm.SystemReminderScheduler
 import com.dinoe.clockwise.data.AppDatabase
-import com.dinoe.clockwise.data.RoomTransactionRunner
 import com.dinoe.clockwise.data.ScheduleWriter
-import com.dinoe.clockwise.data.WidgetRefreshPort
-import com.dinoe.clockwise.widget.WidgetRefresh
+import com.dinoe.clockwise.di.AppGraph
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class ClockwiseApp : Application() {
-    /**
-     * Process-wide scope for work that must outlive the caller that started it, such as a broadcast
-     * receiver's `goAsync()` attempt or a reminder restoration shared by several callers.
-     */
-    val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    /** The application's single composition root. */
+    val graph: AppGraph by lazy { AppGraph(this) }
 
-    val database: AppDatabase by lazy { AppDatabase.build(this) }
-    val aiRepository: AiRepository by lazy { AiRepository(this) }
-
-    /**
-     * Composition root for the schedule writer: the writer itself is Android-free; this is the
-     * one place that connects it to Room and the system schedulers.
-     */
-    val scheduleWriter: ScheduleWriter by lazy {
-        ScheduleWriter(
-            eventDao = database.eventDao(),
-            alarmDao = database.alarmDao(),
-            tagDao = database.tagDao(),
-            transactions = RoomTransactionRunner(database),
-            alarms = SystemAlarmScheduler(this),
-            reminders = SystemReminderScheduler(this),
-            widget = object : WidgetRefreshPort {
-                // Application context, not the lazy `scheduleWriter` receiver: this object can
-                // outlive an Activity and would otherwise hold it.
-                override fun onScheduleChanged() = WidgetRefresh.requestUpdate(this@ClockwiseApp)
-            },
-        )
-    }
-
-    /**
-     * Single owner of the reminder restoration scan. Boot, package replacement, clock/time-zone
-     * changes, and the explicit recovery paths all request restoration through it, so at most one
-     * scan runs at a time.
-     */
-    val reminderRestoration: ReminderRestorationCoordinator by lazy {
-        ReminderRestorationCoordinator(applicationScope) {
-            ReminderScheduler.restoreAllUpcomingReminders(this)
-        }
-    }
+    // Compatibility delegates for code and tests that still read these off the Application.
+    val applicationScope: CoroutineScope get() = graph.applicationScope
+    val database: AppDatabase get() = graph.database
+    val aiRepository: AiRepository get() = graph.aiRepository
+    val scheduleWriter: ScheduleWriter get() = graph.scheduleWriter
+    val reminderRestoration: ReminderRestorationCoordinator get() = graph.reminderRestoration
 
     override fun onCreate() {
         super.onCreate()
@@ -73,8 +36,8 @@ class ClockwiseApp : Application() {
         // process starts caused by an unrelated alarm delivery. Boot, package replacement, clock
         // changes, and the explicit recovery paths now request a restoration through
         // [reminderRestoration] instead, which runs at most one scan at a time.
-        applicationScope.launch {
-            runCatching { scheduleWriter.repairOrphanedAlarms() }
+        graph.applicationScope.launch {
+            runCatching { graph.scheduleWriter.repairOrphanedAlarms() }
         }
     }
 }

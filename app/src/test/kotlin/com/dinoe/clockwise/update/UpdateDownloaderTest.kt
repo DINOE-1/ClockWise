@@ -76,6 +76,44 @@ class UpdateDownloaderTest {
     }
 
     @Test
+    fun failsWhenAssetSizeDoesNotMatchReceivedBytesAndLeavesNoFileBehind() = runTest {
+        val payload = apkPayload()
+        server.enqueue(apkResponse(payload))
+        val destDir = temporaryFolder.newFolder("updates")
+
+        // The release metadata declares a larger asset than the bytes actually served.
+        val result = downloader.download(
+            asset(name = APK_NAME, size = payload.size.toLong() + 17),
+            destDir,
+        )
+
+        assertTrue("a size mismatch must fail the download", result.isFailure)
+        assertEquals(emptyList<String>(), filesIn(destDir))
+    }
+
+    @Test
+    fun failsWhenContentLengthDoesNotMatchReceivedBytesAndLeavesNoFileBehind() = runTest {
+        val payload = apkPayload()
+        // The server declares a longer body than it sends; Content-Length must win.
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/vnd.android.package-archive")
+                .setBody(Buffer().write(payload))
+                .setHeader("Content-Length", (payload.size + 11).toString()),
+        )
+        val destDir = temporaryFolder.newFolder("updates")
+
+        val result = downloader.download(
+            asset(name = APK_NAME, size = payload.size.toLong()),
+            destDir,
+        )
+
+        assertTrue("a Content-Length mismatch must fail the download", result.isFailure)
+        assertEquals(emptyList<String>(), filesIn(destDir))
+    }
+
+    @Test
     fun removesAnOlderApkFromTheDirectoryBeforeTheNewDownload() = runTest {
         val destDir = temporaryFolder.newFolder("updates")
         val stale = File(destDir, "Clockwise-v1.0.0.apk").apply { writeBytes(ByteArray(32)) }
@@ -88,10 +126,10 @@ class UpdateDownloaderTest {
         assertEquals(emptyList<String>(), filesIn(destDir))
     }
 
-    private fun asset(name: String): ReleaseAsset = ReleaseAsset(
+    private fun asset(name: String, size: Long = APK_SIZE.toLong()): ReleaseAsset = ReleaseAsset(
         name = name,
         downloadUrl = server.url("/download/$name").toString(),
-        size = APK_SIZE.toLong(),
+        size = size,
     )
 
     private fun apkResponse(payload: ByteArray): MockResponse = MockResponse()

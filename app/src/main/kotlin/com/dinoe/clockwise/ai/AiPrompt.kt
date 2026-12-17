@@ -123,6 +123,18 @@ object AiPrompt {
         - delete_events removes linked alarms by default; set keepAlarms=true only when the user
           wants them kept.
         - If several alarms/events could match, list them and ask which one.
+
+        Next suggestions
+        - When your reply is plain prose with no tool calls, end it with one final line that
+          starts with "NEXT:" and holds two or three follow-up messages the user might send next,
+          separated by " | ". Nothing may follow that line.
+        - Each suggestion is a complete, self-contained user message in the user's language, at
+          most 20 characters, and something this app can do: create or change alarms and events,
+          or ask about the schedule. Never repeat what was just done, never number them, never
+          mention this line in prose.
+        - If you asked a question, the suggestions are short answers to it.
+        - Example: NEXT: 查看明天的行程 | 幫我加 7:30 的鬧鐘
+        - Never write the NEXT: line when the reply carries tool calls.
     """.trimIndent()
 
     fun buildDynamicContext(

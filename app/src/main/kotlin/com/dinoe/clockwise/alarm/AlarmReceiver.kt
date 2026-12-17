@@ -4,8 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.data.Alarm
+import com.dinoe.clockwise.di.appGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,7 +21,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
                 val snooze = intent.getBooleanExtra(AlarmScheduler.EXTRA_SNOOZE, false)
                 val test = intent.getBooleanExtra(AlarmScheduler.EXTRA_TEST, false)
-                val alarmDao = (appContext as ClockwiseApp).database.alarmDao()
+                val alarmDao = appContext.appGraph.database.alarmDao()
                 val alarm = alarmDao.getById(alarmId)
 
                 if (!test && alarm == null) return@launch

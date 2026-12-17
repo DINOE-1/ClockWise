@@ -150,6 +150,23 @@ class AiTurnEngineTest {
     }
 
     @Test
+    fun plainReplyCarriesSuggestionsAndDropsTheMarker() = runTest {
+        val completer = ScriptedCompleter(
+            ChatCompletion(
+                content = "已幫你建立鬧鐘。\nNEXT: a | b",
+                toolCalls = emptyList(),
+                finishReason = "stop",
+                usage = AiUsage(),
+            ),
+        )
+        val events = turn(engine(completer), completer).toList()
+
+        val finished = toolEvents(events).single()
+        assertEquals("已幫你建立鬧鐘。", finished.answer)
+        assertEquals(listOf("a", "b"), finished.suggestions)
+    }
+
+    @Test
     fun resumeTurnWithoutAFailedTurnIsRejected() = runTest {
         val completer = ScriptedCompleter(
             ChatCompletion(content = "hello", toolCalls = emptyList(), finishReason = "stop", usage = AiUsage()),

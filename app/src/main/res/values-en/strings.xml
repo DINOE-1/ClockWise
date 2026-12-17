@@ -124,6 +124,7 @@
     <string name="theme_gruvbox">Gruvbox Material</string>
     <string name="language_system">Follow system</string>
     <string name="language_traditional_chinese">Traditional Chinese</string>
+    <string name="language_simplified_chinese">Simplified Chinese</string>
     <string name="language_english">English</string>
     <string name="tags_title">Tags</string>
     <string name="tag_empty">No tags yet</string>

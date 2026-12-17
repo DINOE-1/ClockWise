@@ -24,6 +24,11 @@ sealed interface UpdateCheck {
 /**
  * Fetches the GitHub releases of this repository and decides whether a newer build is published.
  *
+ * Trust boundary: the release list (tags, asset URL, declared asset size) is trusted to come from
+ * GitHub over HTTPS; GitHub releases publish no separate checksum, and this layer never sees the
+ * APK bytes. The binary is later size-checked by [UpdateDownloader] and pinned to the installed app
+ * by [ApkVerifier], then enforced again by Android's PackageInstaller.
+ *
  * GitHub requires a User-Agent and serves a stable ETag, so repeated checks revalidate with
  * If-None-Match instead of re-downloading the list. Nothing here touches Android beyond the
  * [OkHttpClient] and [UpdateStateStore] it is given, so the whole decision is testable on the JVM.

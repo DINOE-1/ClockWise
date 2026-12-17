@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
-import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.di.appGraph
 import com.dinoe.clockwise.widget.WidgetRefresh
 import kotlinx.coroutines.launch
 
@@ -21,26 +21,27 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         val trigger = ReminderRestorationTrigger.fromAction(action) ?: return
-        val app = context.applicationContext as ClockwiseApp
+        val appContext = context.applicationContext
+        val graph = appContext.appGraph
         val pendingResult = goAsync()
-        app.applicationScope.launch {
+        graph.applicationScope.launch {
             try {
                 try {
-                    AlarmScheduler.rescheduleAllEnabled(app)
+                    AlarmScheduler.rescheduleAllEnabled(appContext)
                 } catch (e: Exception) {
                     Log.e(TAG, "Unable to restore alarms for $action", e)
                 }
-                app.reminderRestoration.restore(trigger).onFailure { error ->
+                graph.reminderRestoration.restore(trigger).onFailure { error ->
                     Log.e(TAG, "Unable to restore event reminders for $action", error)
                 }
                 // Boot, a package replacement, a clock change and a date change all invalidate what
                 // the widget was showing: "today" may be a different day than when it drew.
-                WidgetRefresh.requestUpdate(app)
+                WidgetRefresh.requestUpdate(appContext)
                 // Armed from the day's real events, not from the empty default: midnight is the
                 // fallback, so arming blind would leave every remaining row of today uncovered.
                 // This read failing must not break the alarm restoration above, hence the guard
                 // inside [WidgetRefresh.scheduleNextRefreshFromToday].
-                WidgetRefresh.scheduleNextRefreshFromToday(app)
+                WidgetRefresh.scheduleNextRefreshFromToday(appContext)
             } finally {
                 pendingResult.finish()
             }

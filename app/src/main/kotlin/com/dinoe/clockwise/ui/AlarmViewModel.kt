@@ -1,21 +1,17 @@
 package com.dinoe.clockwise.ui
 
-import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.data.AlarmDao
 import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.EventDao
 import com.dinoe.clockwise.data.ScheduleWriter
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.data.TagDao
+import com.dinoe.clockwise.di.AppGraph
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
@@ -34,36 +30,18 @@ class AlarmDeps(
     val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     companion object {
-        fun from(application: Application): AlarmDeps {
-            val app = application as ClockwiseApp
-            val preferences = ThemePreferences(application)
-            return AlarmDeps(
-                alarmDao = app.database.alarmDao(),
-                eventDao = app.database.eventDao(),
-                tagDao = app.database.tagDao(),
-                writer = app.scheduleWriter,
-                alarmExpandStyle = preferences.alarmExpandStyle,
-                timePickerStyle = preferences.timePickerStyle,
-            )
-        }
+        fun from(graph: AppGraph): AlarmDeps = AlarmDeps(
+            alarmDao = graph.database.alarmDao(),
+            eventDao = graph.database.eventDao(),
+            tagDao = graph.database.tagDao(),
+            writer = graph.scheduleWriter,
+            alarmExpandStyle = graph.themePreferences.alarmExpandStyle,
+            timePickerStyle = graph.themePreferences.timePickerStyle,
+        )
     }
 }
 
 class AlarmViewModel(private val deps: AlarmDeps) : ViewModel() {
-    constructor(application: Application) : this(AlarmDeps.from(application))
-
-    companion object {
-        /** Builds the ViewModel with the application available from the CreationExtras. */
-        val factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(
-                    this[ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY],
-                )
-                AlarmViewModel(AlarmDeps.from(app))
-            }
-        }
-    }
-
     private val alarmDao = deps.alarmDao
     private val eventDao = deps.eventDao
     private val tagDao = deps.tagDao

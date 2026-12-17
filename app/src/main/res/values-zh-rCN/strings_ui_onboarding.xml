@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Onboarding, set as the first pages of a printed manual. -->
+<resources>
+    <string name="onb_page_fraction">%1$d / %2$d</string>
+    <string name="onb_setup_body">先选择语言和外观，之后都能在设置里更改。</string>
+    <string name="onb_palette_enamel">珐琅白</string>
+    <string name="onb_palette_graphite">石墨夜</string>
+    <string name="onb_palette_gruvbox">Gruvbox</string>
+    <string name="onb_alarm_body">闹钟按时间排成一列。点一下编辑，长按进入多选，右侧开关可暂时停用。</string>
+    <string name="onb_ai_prompt">周四早上十点帮我安排设计同步会议</string>
+    <string name="onb_ai_pending">待确认</string>
+</resources>

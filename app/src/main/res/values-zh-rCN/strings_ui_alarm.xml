@@ -1,0 +1,5 @@
+<resources>
+    <!-- 鬧鐘頁面新增的文案；其餘鬧鐘字串仍沿用 strings.xml。 -->
+    <string name="alarm_enabled_count">已启用 %1$d 个闹钟</string>
+    <string name="alarm_empty_body">添加闹钟后，时间到了就会提醒你。</string>
+</resources>

@@ -39,10 +39,10 @@ import com.dinoe.clockwise.ui.design.InkButton
 import com.dinoe.clockwise.ui.design.QuietButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dinoe.clockwise.R
+import com.dinoe.clockwise.di.appGraph
 import com.dinoe.clockwise.ui.ApplySystemBarStyle
 import com.dinoe.clockwise.ui.ClockwiseTheme
 import com.dinoe.clockwise.ui.ThemeMode
-import com.dinoe.clockwise.ui.ThemePreferences
 import com.dinoe.clockwise.ui.rememberClockFormatter
 import com.dinoe.clockwise.ui.withAppLocale
 import java.time.LocalTime
@@ -70,7 +70,7 @@ class AlarmActivity : ComponentActivity() {
             return
         }
 
-        val themePreferences = ThemePreferences(applicationContext)
+        val themePreferences = applicationContext.appGraph.themePreferences
         setContent {
             // Start with the platform theme and apply the saved choice as soon as it loads.
             val themeMode by themePreferences.mode.collectAsStateWithLifecycle(

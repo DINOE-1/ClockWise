@@ -53,7 +53,6 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +72,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.alarm.AlarmPermissions
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.alarm.AlarmScheduler
 import com.dinoe.clockwise.data.ScheduleResult
 import com.dinoe.clockwise.update.UpdatePageState
@@ -94,36 +94,11 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
-    openAiSettingsRequest: Boolean = false,
-    onOpenAiSettingsRequestHandled: () -> Unit = {},
-    openUpdateRequest: Boolean = false,
-    onOpenUpdateRequestHandled: () -> Unit = {},
-    viewModel: SettingsViewModel = viewModel(),
-    updateViewModel: UpdateViewModel = viewModel(),
+    onOpenAiSettings: () -> Unit = {},
+    onOpenUpdate: () -> Unit = {},
+    viewModel: SettingsViewModel = viewModel(factory = AppViewModelProvider.Factory),
+    updateViewModel: UpdateViewModel = viewModel(factory = AppViewModelProvider.Factory),
 ) {
-    var showAiSettings by rememberSaveable { mutableStateOf(false) }
-    var showUpdate by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(openAiSettingsRequest) {
-        if (openAiSettingsRequest) {
-            showAiSettings = true
-            onOpenAiSettingsRequestHandled()
-        }
-    }
-    LaunchedEffect(openUpdateRequest) {
-        if (openUpdateRequest) {
-            showUpdate = true
-            onOpenUpdateRequestHandled()
-        }
-    }
-    if (showAiSettings) {
-        AiSettingsScreen(onBack = { showAiSettings = false })
-        return
-    }
-    if (showUpdate) {
-        UpdateScreen(onBack = { showUpdate = false })
-        return
-    }
-
     val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val snapInterval by viewModel.snapInterval.collectAsStateWithLifecycle()
@@ -259,6 +234,12 @@ fun SettingsScreen(
                     )
                     SettingsDivider()
                     SelectableOptionRow(
+                        label = stringResource(R.string.language_simplified_chinese),
+                        selected = language == AppLanguage.SIMPLIFIED_CHINESE,
+                        onSelect = { selectLanguage(AppLanguage.SIMPLIFIED_CHINESE) },
+                    )
+                    SettingsDivider()
+                    SelectableOptionRow(
                         label = stringResource(R.string.language_english),
                         selected = language == AppLanguage.ENGLISH,
                         onSelect = { selectLanguage(AppLanguage.ENGLISH) },
@@ -321,7 +302,7 @@ fun SettingsScreen(
                 SettingsActionRow(
                     title = stringResource(R.string.ai_settings_entry_title),
                     subtitle = aiSummary,
-                    onClick = { showAiSettings = true },
+                    onClick = onOpenAiSettings,
                 )
             }
 
@@ -331,7 +312,7 @@ fun SettingsScreen(
                     title = stringResource(R.string.update_entry_title),
                     subtitle = updateSubtitle(updateState),
                     showUpdateDot = updateState.status == UpdateStatus.AVAILABLE,
-                    onClick = { showUpdate = true },
+                    onClick = onOpenUpdate,
                 )
             }
 

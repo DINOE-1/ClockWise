@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Tag
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseAddFab
 import com.dinoe.clockwise.ui.design.ClockwiseAddFabContentClearance
@@ -64,7 +65,7 @@ import com.dinoe.clockwise.ui.design.TimetableRow
  * delete on long press.
  */
 @Composable
-fun TagsScreen(viewModel: TagsViewModel = viewModel()) {
+fun TagsScreen(viewModel: TagsViewModel = viewModel(factory = AppViewModelProvider.Factory)) {
     val tags by viewModel.tags.collectAsStateWithLifecycle()
 
     var showAddDialog by remember { mutableStateOf(false) }

@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dinoe.clockwise.R
+import com.dinoe.clockwise.di.appGraph
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseCard
 import com.dinoe.clockwise.ui.design.ClockwiseColors
@@ -139,8 +140,9 @@ fun OnboardingScreen(onFinish: () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val scope = rememberCoroutineScope()
-    val themePreferences = remember(context) { ThemePreferences(context.applicationContext) }
-    val languagePreferences = remember(context) { LanguagePreferences(context.applicationContext) }
+    val graph = context.appGraph
+    val themePreferences = graph.themePreferences
+    val languagePreferences = graph.languagePreferences
     val themeMode by themePreferences.mode.collectAsStateWithLifecycle(
         initialValue = ThemeMode.SYSTEM,
     )
@@ -399,6 +401,11 @@ private fun SetupPage(
                 label = stringResource(R.string.language_traditional_chinese),
                 selected = language == AppLanguage.TRADITIONAL_CHINESE,
                 onSelect = { onLanguageSelected(AppLanguage.TRADITIONAL_CHINESE) },
+            )
+            LanguageOption(
+                label = stringResource(R.string.language_simplified_chinese),
+                selected = language == AppLanguage.SIMPLIFIED_CHINESE,
+                onSelect = { onLanguageSelected(AppLanguage.SIMPLIFIED_CHINESE) },
             )
             LanguageOption(
                 label = stringResource(R.string.language_english),

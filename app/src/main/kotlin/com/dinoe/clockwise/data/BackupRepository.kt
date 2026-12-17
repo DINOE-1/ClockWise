@@ -3,10 +3,10 @@ package com.dinoe.clockwise.data
 import android.content.Context
 import android.util.Log
 import androidx.room.withTransaction
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.alarm.AlarmScheduler
 import com.dinoe.clockwise.alarm.ReminderRestorationTrigger
 import com.dinoe.clockwise.alarm.ReminderScheduler
+import com.dinoe.clockwise.di.appGraph
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
@@ -80,8 +80,9 @@ private const val READ_BUFFER_BYTES = 8 * 1024
  * included. Import replaces all events, alarms, and tags in one transaction.
  */
 class BackupRepository(context: Context) {
-    private val app = context.applicationContext as ClockwiseApp
-    private val database = app.database
+    private val appContext = context.applicationContext
+    private val graph = appContext.appGraph
+    private val database = graph.database
     private val eventDao = database.eventDao()
     private val alarmDao = database.alarmDao()
     private val tagDao = database.tagDao()
@@ -187,16 +188,16 @@ class BackupRepository(context: Context) {
 
         // Only cancel the old system alarms after the database replacement committed; a failed
         // import leaves the previous data and its scheduled alarms untouched.
-        oldAlarms.forEach { alarm -> AlarmScheduler.cancel(app, alarm) }
-        oldEvents.forEach { event -> ReminderScheduler.cancel(app, event.id) }
+        oldAlarms.forEach { alarm -> AlarmScheduler.cancel(appContext, alarm) }
+        oldEvents.forEach { event -> ReminderScheduler.cancel(appContext, event.id) }
 
         // The finalize rule (schedule; disable the row when scheduling fails) lives in the
         // schedule writer, so import cannot drift from the UI's write path.
-        val summary = app.scheduleWriter.finalizeAll(rows.alarms)
+        val summary = graph.scheduleWriter.finalizeAll(rows.alarms)
 
         // Reminders are scheduled through the application-scoped coordinator, so the import joins a
         // restoration that is already running instead of scanning the event table a second time.
-        app.reminderRestoration.restore(ReminderRestorationTrigger.RECOVERY).onFailure { error ->
+        graph.reminderRestoration.restore(ReminderRestorationTrigger.RECOVERY).onFailure { error ->
             Log.w(TAG, "Unable to restore event reminders after import", error)
         }
 

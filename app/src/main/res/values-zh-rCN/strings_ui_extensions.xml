@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="extensions_title">扩展功能</string>
+    <string name="extensions_back">返回</string>
+    <string name="extensions_entry_subtitle">云同步、特殊设备支持</string>
+    <string name="extensions_not_ready_note">这些功能尚未接通，切换只会记住你的选择。</string>
+    <string name="extension_cloud_sync_title">云同步</string>
+    <string name="extension_cloud_sync_summary">在你的设备之间同步日程。</string>
+    <string name="extension_device_support_title">特殊设备支持</string>
+    <string name="extension_device_support_summary">在特定设备上提供额外功能。</string>
+</resources>

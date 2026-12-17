@@ -1,15 +1,10 @@
 package com.dinoe.clockwise.ui
 
-import android.app.Application
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.Event
 import com.dinoe.clockwise.data.EventDao
@@ -19,6 +14,7 @@ import com.dinoe.clockwise.data.ScheduleWriter
 import com.dinoe.clockwise.data.Tag
 import com.dinoe.clockwise.data.TagDao
 import com.dinoe.clockwise.data.AlarmDao
+import com.dinoe.clockwise.di.AppGraph
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.YearMonth
@@ -52,36 +48,18 @@ class CalendarDeps(
     val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     companion object {
-        fun from(application: Application): CalendarDeps {
-            val app = application as ClockwiseApp
-            val preferences = ThemePreferences(application)
-            return CalendarDeps(
-                eventDao = app.database.eventDao(),
-                alarmDao = app.database.alarmDao(),
-                tagDao = app.database.tagDao(),
-                writer = app.scheduleWriter,
-                snapInterval = preferences.snapInterval,
-                timePickerStyle = preferences.timePickerStyle,
-            )
-        }
+        fun from(graph: AppGraph): CalendarDeps = CalendarDeps(
+            eventDao = graph.database.eventDao(),
+            alarmDao = graph.database.alarmDao(),
+            tagDao = graph.database.tagDao(),
+            writer = graph.scheduleWriter,
+            snapInterval = graph.themePreferences.snapInterval,
+            timePickerStyle = graph.themePreferences.timePickerStyle,
+        )
     }
 }
 
 class CalendarViewModel(private val deps: CalendarDeps) : ViewModel() {
-    constructor(application: Application) : this(CalendarDeps.from(application))
-
-    companion object {
-        /** Builds the ViewModel with the application available from the CreationExtras. */
-        val factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(
-                    this[ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY],
-                )
-                CalendarViewModel(CalendarDeps.from(app))
-            }
-        }
-    }
-
     private val eventDao = deps.eventDao
     private val alarmDao = deps.alarmDao
     private val tagDao = deps.tagDao

@@ -1,15 +1,15 @@
 package com.dinoe.clockwise.ui
 
-import android.app.Application
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.ai.AiApiException
 import com.dinoe.clockwise.ai.AiConfig
+import com.dinoe.clockwise.ai.AiRepository
 import com.dinoe.clockwise.ai.AiErrorKind
 import com.dinoe.clockwise.ai.AiProviderId
 import com.dinoe.clockwise.ai.AiReasoningEffort
@@ -26,9 +26,10 @@ sealed interface AiTestState {
     data class Failure(val providerId: AiProviderId, val message: String) : AiTestState
 }
 
-class AiSettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as ClockwiseApp
-    private val repository = app.aiRepository
+class AiSettingsViewModel(
+    private val context: Context,
+    private val repository: AiRepository,
+) : ViewModel() {
 
     val config: StateFlow<AiConfig?> = repository.config
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
@@ -54,9 +55,9 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 repository.saveApiKey(providerId, key)
-                message = app.getString(R.string.ai_settings_api_key_saved)
+                message = context.getString(R.string.ai_settings_api_key_saved)
             } catch (e: Exception) {
-                message = app.getString(R.string.ai_settings_error, e.message.orEmpty())
+                message = context.getString(R.string.ai_settings_error, e.message.orEmpty())
             }
         }
     }
@@ -65,10 +66,10 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 repository.clearApiKey(providerId)
-                message = app.getString(R.string.ai_settings_api_key_cleared)
+                message = context.getString(R.string.ai_settings_api_key_cleared)
                 resetTestState()
             } catch (e: Exception) {
-                message = app.getString(R.string.ai_settings_error, e.message.orEmpty())
+                message = context.getString(R.string.ai_settings_error, e.message.orEmpty())
             }
         }
     }
@@ -77,9 +78,9 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 repository.setActiveProvider(providerId)
-                message = app.getString(R.string.ai_settings_active_done)
+                message = context.getString(R.string.ai_settings_active_done)
             } catch (e: Exception) {
-                message = app.getString(R.string.ai_settings_error, e.message.orEmpty())
+                message = context.getString(R.string.ai_settings_error, e.message.orEmpty())
             }
         }
     }
@@ -88,9 +89,9 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 repository.setModel(providerId, modelId)
-                message = app.getString(R.string.ai_settings_saved)
+                message = context.getString(R.string.ai_settings_saved)
             } catch (e: Exception) {
-                message = app.getString(R.string.ai_settings_error, e.message.orEmpty())
+                message = context.getString(R.string.ai_settings_error, e.message.orEmpty())
             }
         }
     }
@@ -99,9 +100,9 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 repository.setReasoningEffort(providerId, effort)
-                message = app.getString(R.string.ai_settings_saved)
+                message = context.getString(R.string.ai_settings_saved)
             } catch (e: Exception) {
-                message = app.getString(R.string.ai_settings_error, e.message.orEmpty())
+                message = context.getString(R.string.ai_settings_error, e.message.orEmpty())
             }
         }
     }
@@ -112,16 +113,16 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             try {
                 val models = repository.fetchModels(providerId, keyOverride)
-                message = app.getString(R.string.ai_settings_model_updated, models.size)
+                message = context.getString(R.string.ai_settings_model_updated, models.size)
             } catch (e: AiApiException) {
                 val text = if (e.kind == AiErrorKind.MISSING_KEY) {
-                    app.getString(R.string.ai_settings_key_required_models)
+                    context.getString(R.string.ai_settings_key_required_models)
                 } else {
                     errorText(e.kind, e.detail)
                 }
-                message = app.getString(R.string.ai_settings_model_update_failed, text)
+                message = context.getString(R.string.ai_settings_model_update_failed, text)
             } catch (e: Exception) {
-                message = app.getString(
+                message = context.getString(
                     R.string.ai_settings_model_update_failed,
                     e.message.orEmpty(),
                 )
@@ -155,7 +156,7 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
 
                     is AiTestResult.Failure -> {
                         val text = when (result.kind) {
-                            AiErrorKind.MISSING_KEY -> app.getString(
+                            AiErrorKind.MISSING_KEY -> context.getString(
                                 R.string.ai_settings_test_need_key,
                             )
 
@@ -172,17 +173,17 @@ class AiSettingsViewModel(application: Application) : AndroidViewModel(applicati
 
     private fun errorText(kind: AiErrorKind, detail: String?): String {
         val base = when (kind) {
-            AiErrorKind.MISSING_KEY -> app.getString(R.string.ai_error_missing_key)
-            AiErrorKind.UNAUTHORIZED -> app.getString(R.string.ai_error_unauthorized)
-            AiErrorKind.INVALID_REQUEST -> app.getString(R.string.ai_error_invalid_request)
-            AiErrorKind.INSUFFICIENT_CREDIT -> app.getString(R.string.ai_error_credit)
-            AiErrorKind.MODEL_NOT_FOUND -> app.getString(R.string.ai_error_model_not_found)
-            AiErrorKind.RATE_LIMITED -> app.getString(R.string.ai_error_rate_limited)
-            AiErrorKind.SERVER_ERROR -> app.getString(R.string.ai_error_server)
-            AiErrorKind.NETWORK -> app.getString(R.string.ai_error_network)
-            AiErrorKind.INVALID_RESPONSE -> app.getString(R.string.ai_error_invalid_response)
-            AiErrorKind.TRUNCATED -> app.getString(R.string.ai_error_truncated)
-            AiErrorKind.UNKNOWN -> app.getString(R.string.ai_error_unknown)
+            AiErrorKind.MISSING_KEY -> context.getString(R.string.ai_error_missing_key)
+            AiErrorKind.UNAUTHORIZED -> context.getString(R.string.ai_error_unauthorized)
+            AiErrorKind.INVALID_REQUEST -> context.getString(R.string.ai_error_invalid_request)
+            AiErrorKind.INSUFFICIENT_CREDIT -> context.getString(R.string.ai_error_credit)
+            AiErrorKind.MODEL_NOT_FOUND -> context.getString(R.string.ai_error_model_not_found)
+            AiErrorKind.RATE_LIMITED -> context.getString(R.string.ai_error_rate_limited)
+            AiErrorKind.SERVER_ERROR -> context.getString(R.string.ai_error_server)
+            AiErrorKind.NETWORK -> context.getString(R.string.ai_error_network)
+            AiErrorKind.INVALID_RESPONSE -> context.getString(R.string.ai_error_invalid_response)
+            AiErrorKind.TRUNCATED -> context.getString(R.string.ai_error_truncated)
+            AiErrorKind.UNKNOWN -> context.getString(R.string.ai_error_unknown)
         }
         val cleaned = detail?.trim()?.take(160)
         return if (cleaned.isNullOrEmpty()) base else "$base（$cleaned）"

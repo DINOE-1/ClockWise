@@ -1,16 +1,15 @@
 package com.dinoe.clockwise.ui
 
-import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.withTransaction
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.alarm.AlarmScheduler
 import com.dinoe.clockwise.alarm.AlarmSounds
@@ -23,6 +22,7 @@ import com.dinoe.clockwise.ai.AiErrorKind
 import com.dinoe.clockwise.ai.AiImageAttachment
 import com.dinoe.clockwise.ai.AiImageProcessor
 import com.dinoe.clockwise.ai.AiProviderConfig
+import com.dinoe.clockwise.ai.AiRepository
 import com.dinoe.clockwise.ai.AiSessionState
 import com.dinoe.clockwise.ai.AiTokenBudget
 import com.dinoe.clockwise.ai.AiTurnCredentials
@@ -48,9 +48,13 @@ import com.dinoe.clockwise.ai.TurnFailure
 import com.dinoe.clockwise.ai.TurnNotice
 import com.dinoe.clockwise.ai.TurnReadTool
 import com.dinoe.clockwise.ai.TurnStatus
-import com.dinoe.clockwise.data.AI_CHAT_SESSION_DEFAULT_TITLE
 import com.dinoe.clockwise.data.AiChatSessionSummary
+import com.dinoe.clockwise.data.AlarmDao
+import com.dinoe.clockwise.data.AppDatabase
+import com.dinoe.clockwise.data.EventDao
+import com.dinoe.clockwise.data.ScheduleWriter
 import com.dinoe.clockwise.data.Tag
+import com.dinoe.clockwise.data.TagDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -62,16 +66,18 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class AiChatViewModel(application: Application) : AndroidViewModel(application) {
-    private val app = application as ClockwiseApp
-    private val repository = app.aiRepository
-    private val writer = app.scheduleWriter
-    private val tagDao = app.database.tagDao()
-    private val alarmDao = app.database.alarmDao()
-    private val eventDao = app.database.eventDao()
-    private val sessionStore = AiChatSessionStore(app.database.chatSessionDao())
-    private val imageProcessor = AiImageProcessor(app)
-    private val preferences = ThemePreferences(app)
+class AiChatViewModel(
+    private val context: Context,
+    private val database: AppDatabase,
+    private val repository: AiRepository,
+    private val writer: ScheduleWriter,
+    private val tagDao: TagDao,
+    private val alarmDao: AlarmDao,
+    private val eventDao: EventDao,
+    private val sessionStore: AiChatSessionStore,
+    private val imageProcessor: AiImageProcessor,
+    private val preferences: ThemePreferences,
+) : ViewModel() {
     private val engine = AiTurnEngine(
         tagDao = tagDao,
         alarmDao = alarmDao,
@@ -84,7 +90,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 promptCacheKey = chatSession.promptCacheKey,
             )
         },
-        ringtones = { AlarmSounds.available(app) },
+        ringtones = { AlarmSounds.available(context) },
     )
 
     val sessions: StateFlow<List<AiChatSessionSummary>> = sessionStore.summaries
@@ -100,6 +106,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     var isBusy by mutableStateOf(false)
         private set
     var statusText by mutableStateOf<String?>(null)
+        private set
+
+    /** Follow-up messages the model offered with its last reply; never persisted. */
+    var suggestions by mutableStateOf<List<String>>(emptyList())
         private set
     var config by mutableStateOf<AiConfig?>(null)
         private set
@@ -132,7 +142,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     private var imageJob: Job? = null
     private var lastErrorId: Long? = null
     private var nextItemId = 1L
-    private var sessionTitle = AI_CHAT_SESSION_DEFAULT_TITLE
+    private var sessionTitle = ""
     private var sessionCreatedAt = System.currentTimeMillis()
     private var saveFailureNotified = false
 
@@ -158,7 +168,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                addNotice(app.getString(R.string.ai_image_load_failed))
+                addNotice(context.getString(R.string.ai_image_load_failed))
             } finally {
                 isImageLoading = false
                 imageJob = null
@@ -173,7 +183,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun showImageUnsupported() {
-        addNotice(app.getString(R.string.ai_image_unsupported))
+        addNotice(context.getString(R.string.ai_image_unsupported))
     }
 
     fun send(typed: String) {
@@ -183,12 +193,13 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         val image = pendingImage
         if (text.isEmpty() && image == null) return
         if (!provider.hasKey) {
-            addError(app.getString(R.string.ai_error_missing_key), retryable = false)
+            addError(context.getString(R.string.ai_error_missing_key), retryable = false)
             return
         }
-        val content = text.ifEmpty { app.getString(R.string.ai_image_only_prompt) }
+        val content = text.ifEmpty { context.getString(R.string.ai_image_only_prompt) }
         pendingImage = null
         lastErrorId = null
+        suggestions = emptyList()
         items += AiChatItem.User(nextItemId(), content, image?.previewBase64)
         currentUserText = content
         val userMessage = ChatMessage(
@@ -213,7 +224,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         if (turnJob == null) return
         turnJob?.cancel()
         turnJob = null
-        val stopped = app.getString(R.string.ai_stopped)
+        val stopped = context.getString(R.string.ai_stopped)
         addNotice(stopped)
         // Do not create a synthetic assistant turn here: a stopped request has no reasoning
         // content to echo back, and a tools-bearing reasoning model would reject that history.
@@ -243,7 +254,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         if (isBusy) return
         isBusy = true
-        statusText = app.getString(R.string.ai_status_thinking)
+        statusText = context.getString(R.string.ai_status_thinking)
         turnJob = viewModelScope.launch {
             try {
                 // One provider configuration and one decrypted credential per turn; every tool
@@ -253,10 +264,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: IllegalStateException) {
                 // Engine turn-state misuse; unreachable through the gated entry points above.
-                addError(app.getString(R.string.ai_error_unknown), retryable = false)
+                addError(context.getString(R.string.ai_error_unknown), retryable = false)
             } catch (e: Exception) {
                 addError(
-                    app.getString(R.string.ai_error_unknown) + detailSuffix(e.message),
+                    context.getString(R.string.ai_error_unknown) + detailSuffix(e.message),
                     retryable = true,
                 )
             } finally {
@@ -279,10 +290,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 statusText = null
                 when (event.notice) {
                     TurnNotice.HISTORY_TRIMMED ->
-                        addNotice(app.getString(R.string.ai_history_trimmed))
+                        addNotice(context.getString(R.string.ai_history_trimmed))
 
                     TurnNotice.CORRECTING_RETRY ->
-                        addNotice(app.getString(R.string.ai_correcting_notice))
+                        addNotice(context.getString(R.string.ai_correcting_notice))
                 }
             }
 
@@ -296,8 +307,9 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             is TurnEvent.Finished -> {
-                val answer = event.answer.ifBlank { app.getString(R.string.ai_empty_reply) }
+                val answer = event.answer.ifBlank { context.getString(R.string.ai_empty_reply) }
                 items += AiChatItem.Assistant(nextItemId(), answer)
+                suggestions = event.suggestions
                 chatSession.completeTurn(
                     currentUserText,
                     answer,
@@ -346,33 +358,33 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun statusText(status: TurnStatus): String = when (status) {
-        TurnStatus.THINKING -> app.getString(R.string.ai_status_thinking)
-        TurnStatus.READING_ALARMS -> app.getString(R.string.ai_status_reading_alarms)
-        TurnStatus.READING_EVENTS -> app.getString(R.string.ai_status_reading_events)
-        TurnStatus.READING_RINGTONES -> app.getString(R.string.ai_status_reading_ringtones)
-        TurnStatus.CORRECTING -> app.getString(R.string.ai_status_correcting)
+        TurnStatus.THINKING -> context.getString(R.string.ai_status_thinking)
+        TurnStatus.READING_ALARMS -> context.getString(R.string.ai_status_reading_alarms)
+        TurnStatus.READING_EVENTS -> context.getString(R.string.ai_status_reading_events)
+        TurnStatus.READING_RINGTONES -> context.getString(R.string.ai_status_reading_ringtones)
+        TurnStatus.CORRECTING -> context.getString(R.string.ai_status_correcting)
     }
 
     private fun readNoticeText(event: TurnEvent.ReadResult): String = when (event.tool) {
         TurnReadTool.ALARMS ->
             if (event.shown < event.total) {
-                app.getString(R.string.ai_read_alarms_truncated, event.shown, event.total)
+                context.getString(R.string.ai_read_alarms_truncated, event.shown, event.total)
             } else {
-                app.getString(R.string.ai_read_alarms, event.shown)
+                context.getString(R.string.ai_read_alarms, event.shown)
             }
 
         TurnReadTool.EVENTS ->
             if (event.shown < event.total) {
-                app.getString(R.string.ai_read_events_truncated, event.shown, event.total)
+                context.getString(R.string.ai_read_events_truncated, event.shown, event.total)
             } else {
-                app.getString(R.string.ai_read_events, event.shown)
+                context.getString(R.string.ai_read_events, event.shown)
             }
 
         TurnReadTool.RINGTONES ->
             if (event.shown < event.total) {
-                app.getString(R.string.ai_read_ringtones_truncated, event.shown, event.total)
+                context.getString(R.string.ai_read_ringtones_truncated, event.shown, event.total)
             } else {
-                app.getString(R.string.ai_read_ringtones, event.shown)
+                context.getString(R.string.ai_read_ringtones, event.shown)
             }
     }
 
@@ -380,17 +392,17 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         when (failure) {
             is TurnFailure.Api -> {
                 val message = when (failure.kind) {
-                    AiErrorKind.MISSING_KEY -> app.getString(R.string.ai_error_missing_key)
-                    AiErrorKind.UNAUTHORIZED -> app.getString(R.string.ai_error_unauthorized)
-                    AiErrorKind.INVALID_REQUEST -> app.getString(R.string.ai_error_invalid_request)
-                    AiErrorKind.INSUFFICIENT_CREDIT -> app.getString(R.string.ai_error_credit)
-                    AiErrorKind.MODEL_NOT_FOUND -> app.getString(R.string.ai_error_model_not_found)
-                    AiErrorKind.RATE_LIMITED -> app.getString(R.string.ai_error_rate_limited)
-                    AiErrorKind.SERVER_ERROR -> app.getString(R.string.ai_error_server)
-                    AiErrorKind.NETWORK -> app.getString(R.string.ai_error_network)
-                    AiErrorKind.INVALID_RESPONSE -> app.getString(R.string.ai_error_invalid_response)
-                    AiErrorKind.TRUNCATED -> app.getString(R.string.ai_error_truncated)
-                    AiErrorKind.UNKNOWN -> app.getString(R.string.ai_error_unknown)
+                    AiErrorKind.MISSING_KEY -> context.getString(R.string.ai_error_missing_key)
+                    AiErrorKind.UNAUTHORIZED -> context.getString(R.string.ai_error_unauthorized)
+                    AiErrorKind.INVALID_REQUEST -> context.getString(R.string.ai_error_invalid_request)
+                    AiErrorKind.INSUFFICIENT_CREDIT -> context.getString(R.string.ai_error_credit)
+                    AiErrorKind.MODEL_NOT_FOUND -> context.getString(R.string.ai_error_model_not_found)
+                    AiErrorKind.RATE_LIMITED -> context.getString(R.string.ai_error_rate_limited)
+                    AiErrorKind.SERVER_ERROR -> context.getString(R.string.ai_error_server)
+                    AiErrorKind.NETWORK -> context.getString(R.string.ai_error_network)
+                    AiErrorKind.INVALID_RESPONSE -> context.getString(R.string.ai_error_invalid_response)
+                    AiErrorKind.TRUNCATED -> context.getString(R.string.ai_error_truncated)
+                    AiErrorKind.UNKNOWN -> context.getString(R.string.ai_error_unknown)
                 }
                 val retryable = failure.kind == AiErrorKind.NETWORK ||
                     failure.kind == AiErrorKind.RATE_LIMITED ||
@@ -399,14 +411,14 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             }
 
             TurnFailure.ContextOverflow ->
-                addError(app.getString(R.string.ai_error_too_long), retryable = false)
+                addError(context.getString(R.string.ai_error_too_long), retryable = false)
 
             TurnFailure.RoundsExhausted ->
-                addError(app.getString(R.string.ai_error_tool_rounds), retryable = true)
+                addError(context.getString(R.string.ai_error_tool_rounds), retryable = true)
 
             is TurnFailure.Unknown ->
                 addError(
-                    app.getString(R.string.ai_error_unknown) + detailSuffix(failure.detail),
+                    context.getString(R.string.ai_error_unknown) + detailSuffix(failure.detail),
                     retryable = true,
                 )
         }
@@ -416,7 +428,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         val pending = pendingWrite ?: return
         if (isBusy) return
         isBusy = true
-        statusText = app.getString(R.string.ai_status_creating)
+        statusText = context.getString(R.string.ai_status_creating)
         viewModelScope.launch {
             try {
                 val result = executePending(pending)
@@ -439,7 +451,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 throw e
             } catch (e: Exception) {
                 addError(
-                    app.getString(R.string.ai_error_unknown) + detailSuffix(e.message),
+                    context.getString(R.string.ai_error_unknown) + detailSuffix(e.message),
                     retryable = false,
                 )
             } finally {
@@ -452,7 +464,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     fun cancelProposal() {
         val pending = pendingWrite ?: return
         if (isBusy) return
-        val summary = app.getString(R.string.ai_cancelled_summary)
+        val summary = context.getString(R.string.ai_cancelled_summary)
         items += AiChatItem.Assistant(nextItemId(), summary)
         markProposal(pending.proposalId, ProposalState.CANCELLED)
         chatSession.addAction(
@@ -548,9 +560,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun renameSession(id: Long, rawTitle: String) {
-        val cleaned = rawTitle.trim().ifBlank {
-            AI_CHAT_SESSION_DEFAULT_TITLE
-        }.take(60)
+        val cleaned = rawTitle.trim().take(60)
         viewModelScope.launch {
             runCatching {
                 sessionStore.rename(id, cleaned)
@@ -569,7 +579,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         thumbnails.clear()
         isImageLoading = false
         activeSessionId = null
-        sessionTitle = AI_CHAT_SESSION_DEFAULT_TITLE
+        sessionTitle = ""
         sessionCreatedAt = System.currentTimeMillis()
         items.clear()
         chatSession.clear()
@@ -579,6 +589,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         pendingProposalId = null
         isBusy = false
         statusText = null
+        suggestions = emptyList()
         lastErrorId = null
         usage = AiUsage()
         requestCount = 0
@@ -637,10 +648,10 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         items.addAll(restoredItems)
         thumbnails.retainOnly(restoredItems.mapNotNull { (it as? AiChatItem.User)?.image })
         if (restored.corrupt) {
-            addNotice(app.getString(R.string.ai_session_corrupt))
+            addNotice(context.getString(R.string.ai_session_corrupt))
         }
         if (restored.endsWithUserMessage) {
-            addNotice(app.getString(R.string.ai_session_interrupted))
+            addNotice(context.getString(R.string.ai_session_interrupted))
         }
         engine.discardPendingTurn()
         currentUserText = ""
@@ -648,6 +659,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         pendingProposalId = null
         isBusy = false
         statusText = null
+        suggestions = emptyList()
         lastErrorId = null
         saveFailureNotified = false
     }
@@ -660,7 +672,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
             throw e
         } catch (_: Exception) {
             if (!saveFailureNotified) {
-                addNotice(app.getString(R.string.ai_session_save_failed))
+                addNotice(context.getString(R.string.ai_session_save_failed))
                 saveFailureNotified = true
             }
         }
@@ -712,7 +724,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
                 // One outer transaction makes every row change all-or-nothing. ScheduleWriter's
                 // nested withTransaction calls join this transaction; alarm scheduling side
                 // effects are restored below if the outer transaction fails.
-                app.database.withTransaction {
+                database.withTransaction {
                     var createdPlainAlarms = 0
                     var createdEventAlarms = 0
                     var createdEvents = 0
@@ -905,40 +917,40 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
     private suspend fun restoreAlarmsAfterFailedProposal() {
         runCatching {
             val alarms = alarmDao.getAll()
-            alarms.forEach { alarm -> AlarmScheduler.cancelPending(app, alarm) }
-            AlarmScheduler.rescheduleAllEnabled(app)
-            ReminderScheduler.rescheduleAllUpcoming(app)
+            alarms.forEach { alarm -> AlarmScheduler.cancelPending(context, alarm) }
+            AlarmScheduler.rescheduleAllEnabled(context)
+            ReminderScheduler.rescheduleAllUpcoming(context)
         }
     }
 
     private fun summarize(result: ExecutionResult): String {
         val parts = mutableListOf<String>()
         if (result.createdAlarms > 0) {
-            parts += app.getString(R.string.ai_summary_created_alarms, result.createdAlarms)
+            parts += context.getString(R.string.ai_summary_created_alarms, result.createdAlarms)
         }
         if (result.createdEvents > 0) {
-            parts += app.getString(R.string.ai_summary_created_events, result.createdEvents)
+            parts += context.getString(R.string.ai_summary_created_events, result.createdEvents)
         }
         if (result.updatedAlarms > 0) {
-            parts += app.getString(R.string.ai_summary_updated_alarms, result.updatedAlarms)
+            parts += context.getString(R.string.ai_summary_updated_alarms, result.updatedAlarms)
         }
         if (result.updatedEvents > 0) {
-            parts += app.getString(R.string.ai_summary_updated_events, result.updatedEvents)
+            parts += context.getString(R.string.ai_summary_updated_events, result.updatedEvents)
         }
         if (result.deletedAlarms > 0) {
-            parts += app.getString(R.string.ai_summary_deleted_alarms, result.deletedAlarms)
+            parts += context.getString(R.string.ai_summary_deleted_alarms, result.deletedAlarms)
         }
         if (result.deletedEvents > 0) {
-            parts += app.getString(R.string.ai_summary_deleted_events, result.deletedEvents)
+            parts += context.getString(R.string.ai_summary_deleted_events, result.deletedEvents)
         }
         if (result.failed > 0) {
-            parts += app.getString(R.string.ai_summary_failed, result.failed)
+            parts += context.getString(R.string.ai_summary_failed, result.failed)
         }
         if (result.unscheduledAlarms > 0) {
-            parts += app.getString(R.string.ai_summary_unscheduled, result.unscheduledAlarms)
+            parts += context.getString(R.string.ai_summary_unscheduled, result.unscheduledAlarms)
         }
-        if (parts.isEmpty()) return app.getString(R.string.ai_created_nothing)
-        return app.getString(R.string.ai_summary_done, parts.joinToString("；"))
+        if (parts.isEmpty()) return context.getString(R.string.ai_created_nothing)
+        return context.getString(R.string.ai_summary_done, parts.joinToString("；"))
     }
 
     private fun detailSuffix(detail: String?): String {
@@ -946,7 +958,7 @@ class AiChatViewModel(application: Application) : AndroidViewModel(application) 
         return if (cleaned.isNullOrEmpty()) {
             ""
         } else {
-            "\n" + app.getString(R.string.ai_error_detail, cleaned)
+            "\n" + context.getString(R.string.ai_error_detail, cleaned)
         }
     }
 

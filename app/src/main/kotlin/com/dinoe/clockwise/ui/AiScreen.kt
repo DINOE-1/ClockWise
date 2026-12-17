@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -55,6 +57,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -107,6 +111,7 @@ import com.dinoe.clockwise.ai.EventDeleteDraft
 import com.dinoe.clockwise.ai.EventDraft
 import com.dinoe.clockwise.ai.EventUpdateDraft
 import com.dinoe.clockwise.ai.ProposalState
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.data.AiChatSessionSummary
 import com.dinoe.clockwise.data.Event
 import com.dinoe.clockwise.data.EventScope
@@ -164,7 +169,7 @@ private val AssistantBubbleShape = RoundedCornerShape(
 @Composable
 fun AiScreen(
     onOpenSettings: () -> Unit,
-    viewModel: AiChatViewModel = viewModel(),
+    viewModel: AiChatViewModel = viewModel(factory = AppViewModelProvider.Factory),
 ) {
     val colors = Clockwise.colors
     val listState = rememberLazyListState()
@@ -185,6 +190,13 @@ fun AiScreen(
         stringResource(R.string.ai_subtitle_unconfigured)
     }
     val messages = viewModel.items
+    // The composer and the follow-up pills share one gate: a suggestion is only offered when the
+    // user could have typed it.
+    val composerEnabled = active?.hasKey == true &&
+        !viewModel.hasPendingProposal &&
+        !viewModel.isBusy &&
+        !viewModel.isRestoring
+    val showSuggestions = composerEnabled && viewModel.suggestions.isNotEmpty()
     // A LazyColumn throws away the composition of a row the reader scrolls past, so an entrance
     // held only inside the row would play again on the way back and again after a rotation. What
     // has already been shown is therefore the screen's own state, saved with the screen; each row
@@ -217,9 +229,11 @@ fun AiScreen(
         contract = ActivityResultContracts.PickVisualMedia(),
     ) { uri -> uri?.let(viewModel::attachImage) }
 
-    LaunchedEffect(messages.size, viewModel.isBusy) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(messages.size, viewModel.isBusy, showSuggestions) {
+        when {
+            // The pills come after the newest reply; they are the newest thing on screen.
+            showSuggestions -> listState.animateScrollToItem(messages.size)
+            messages.isNotEmpty() -> listState.animateScrollToItem(messages.lastIndex)
         }
     }
 
@@ -260,10 +274,7 @@ fun AiScreen(
                 resetKey = viewModel.inputResetKey,
                 isBusy = viewModel.isBusy,
                 pendingProposal = viewModel.hasPendingProposal,
-                enabled = active?.hasKey == true &&
-                    !viewModel.hasPendingProposal &&
-                    !viewModel.isBusy &&
-                    !viewModel.isRestoring,
+                enabled = composerEnabled,
                 hasPendingImage = viewModel.pendingImage != null,
                 imagePreview = pendingPreview.bitmapOrNull,
                 imageLoading = viewModel.isImageLoading || pendingPreview.isLoading,
@@ -378,6 +389,14 @@ fun AiScreen(
                                         onUpdateEvent = viewModel::updateEventDraft,
                                     )
                                 }
+                            }
+                        }
+                        if (showSuggestions) {
+                            item(key = "ai_suggestions") {
+                                SuggestionRow(
+                                    suggestions = viewModel.suggestions,
+                                    onSuggestion = viewModel::send,
+                                )
                             }
                         }
                         if (viewModel.isBusy && !viewModel.hasPendingProposal) {
@@ -852,6 +871,51 @@ private fun BusyRow(status: String?) {
                 text = line,
                 style = type.bodySmall,
                 color = colors.inkMuted,
+            )
+        }
+    }
+}
+
+/**
+ * The follow-up messages the model offered with its last reply. Pills, styled like every other
+ * choice on the AI screens; a tap sends that message as the user's own.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+private fun SuggestionRow(
+    suggestions: List<String>,
+    onSuggestion: (String) -> Unit,
+) {
+    val colors = Clockwise.colors
+    val type = Clockwise.type
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        suggestions.forEach { suggestion ->
+            FilterChip(
+                selected = false,
+                onClick = { onSuggestion(suggestion) },
+                label = {
+                    Text(
+                        text = suggestion,
+                        style = type.bodySmall,
+                        color = colors.inkMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = colors.surfaceLow,
+                    labelColor = colors.inkMuted,
+                    disabledContainerColor = colors.surfaceLow,
+                    disabledLabelColor = colors.inkFaint,
+                    selectedContainerColor = colors.wash,
+                    selectedLabelColor = colors.ink,
+                ),
+                border = null,
             )
         }
     }

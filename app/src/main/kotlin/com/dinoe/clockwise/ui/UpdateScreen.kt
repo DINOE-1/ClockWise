@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseScreenHeader
 import com.dinoe.clockwise.ui.design.InkButton
@@ -63,7 +64,7 @@ private const val FULL_PROGRESS = 100
 @Composable
 fun UpdateScreen(
     onBack: () -> Unit,
-    viewModel: UpdateViewModel = viewModel(),
+    viewModel: UpdateViewModel = viewModel(factory = AppViewModelProvider.Factory),
 ) {
     val colors = Clockwise.colors
     val type = Clockwise.type
@@ -148,7 +149,9 @@ fun UpdateScreen(
 
                         UpdateAction.DOWNLOAD_INSTALL -> InkButton(
                             text = stringResource(
-                                if (state.status == UpdateStatus.DOWNLOAD_FAILED) {
+                                if (state.status == UpdateStatus.DOWNLOAD_FAILED ||
+                                    state.status == UpdateStatus.VERIFY_FAILED
+                                ) {
                                     R.string.update_retry
                                 } else {
                                     R.string.update_download_install
@@ -215,6 +218,7 @@ fun updateStatusText(state: UpdatePageState): String = when (state.status) {
 
     UpdateStatus.CHECK_FAILED -> stringResource(R.string.update_check_failed)
     UpdateStatus.DOWNLOAD_FAILED -> stringResource(R.string.update_download_failed)
+    UpdateStatus.VERIFY_FAILED -> stringResource(R.string.update_verify_failed)
     UpdateStatus.INSTALL_FAILED -> stringResource(R.string.update_install_failed)
 
     UpdateStatus.DEV_BUILD -> stringResource(R.string.update_dev_build)

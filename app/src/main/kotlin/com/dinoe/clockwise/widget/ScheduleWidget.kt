@@ -5,7 +5,7 @@ import androidx.glance.GlanceId
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.provideContent
-import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.di.appGraph
 import java.time.LocalDate
 import java.time.LocalTime
 import kotlinx.coroutines.Dispatchers
@@ -29,9 +29,9 @@ class ScheduleWidget : GlanceAppWidget() {
     }
 
     private suspend fun loadPlan(context: Context): WidgetPlan {
-        val app = context.applicationContext as ClockwiseApp
-        val eventDao = app.database.eventDao()
-        val tagDao = app.database.tagDao()
+        val graph = context.appGraph
+        val eventDao = graph.database.eventDao()
+        val tagDao = graph.database.tagDao()
 
         val today = LocalDate.now()
         // The window the renderer draws, asked for in one query: today through today plus six.

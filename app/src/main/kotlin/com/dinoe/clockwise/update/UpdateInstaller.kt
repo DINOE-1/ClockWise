@@ -25,6 +25,12 @@ enum class InstallResult {
  * Hands a downloaded APK to the Android package installer, and opens the release page when the
  * install cannot happen.
  *
+ * Trust boundary: this installer assumes the caller already verified the APK's package name and
+ * signing certificate against the installed app ([ApkVerifier]) and does not repeat that check. It
+ * relies on Android's PackageInstaller, which independently rejects any APK signed with a different
+ * key than the installed app. No checksum is checked here because GitHub releases publish none; the
+ * caller must not reach [install] without [ApkVerificationResult.Verified].
+ *
  * This is a thin adapter over package-manager APIs and therefore device-only: no session, broadcast
  * or permission state behaves the same on the JVM, so it is deliberately not unit-tested. Every
  * decision (which release to install, asking for the unknown-sources permission, what to show after

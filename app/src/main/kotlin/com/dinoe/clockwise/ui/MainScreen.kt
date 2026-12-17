@@ -1,5 +1,6 @@
 package com.dinoe.clockwise.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -64,19 +65,16 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.ui.design.Clockwise
 import com.dinoe.clockwise.ui.design.ClockwiseMotion
 import com.dinoe.clockwise.ui.design.LocalPageArriving
 import com.dinoe.clockwise.update.UpdateViewModel
-
-/** The five tabs, in bar order. */
-internal enum class MainTab(val order: Int) {
-    CALENDAR(0),
-    ALARM(1),
-    AI(2),
-    TAGS(3),
-    SETTINGS(4),
-}
+import com.dinoe.clockwise.ui.navigation.EventEditorTarget
+import com.dinoe.clockwise.ui.navigation.MainTab
+import com.dinoe.clockwise.ui.navigation.NavigationState
+import com.dinoe.clockwise.ui.navigation.NavigationStateSaver
+import com.dinoe.clockwise.ui.navigation.SettingsPage
 
 /**
  * What a tab label is given back on each side before the policy calls it clipped. The bar gives a
@@ -85,16 +83,17 @@ internal enum class MainTab(val order: Int) {
  */
 private const val TAB_LABEL_SIDE_PADDING_DP = 2f
 
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MainScreen(
     openEventId: Long? = null,
     onOpenEventConsumed: () -> Unit = {},
-    updateViewModel: UpdateViewModel = viewModel(),
+    updateViewModel: UpdateViewModel = viewModel(factory = AppViewModelProvider.Factory),
 ) {
-    var selectedTab by rememberSaveable { mutableStateOf(MainTab.CALENDAR) }
-    var pendingEditEventId by remember { mutableStateOf<Long?>(null) }
-    var openAiSettingsRequest by remember { mutableStateOf(false) }
+    var navigation by rememberSaveable(stateSaver = NavigationStateSaver) {
+        mutableStateOf(NavigationState())
+    }
 
     // The shell is the first thing a started app shows, so this is where the one automatic check of
     // the process lives. Debug builds and auto-check-off installs skip it inside the view model.
@@ -102,13 +101,17 @@ fun MainScreen(
 
     LaunchedEffect(openEventId) {
         val id = openEventId ?: return@LaunchedEffect
-        pendingEditEventId = id
-        selectedTab = MainTab.CALENDAR
+        navigation = navigation.openEventEditor(id)
         onOpenEventConsumed()
     }
 
+    // Back closes the topmost overlay before the system handles it, so a settings subpage or the
+    // event editor pops instead of leaving the tab or the app.
+    BackHandler(enabled = navigation.canHandleBack) {
+        navigation.pop()?.let { navigation = it }
+    }
+
     val bannerVersion by updateViewModel.bannerVersion.collectAsStateWithLifecycle()
-    var openUpdateRequest by rememberSaveable { mutableStateOf(false) }
 
     // The keyboard has one owner: with the IME up the bar leaves the screen and stops reserving its
     // height, and the screen that types (the AI composer) consumes the inset itself.
@@ -129,7 +132,10 @@ fun MainScreen(
                     targetOffsetY = { height -> height },
                 ) + fadeOut(ClockwiseMotion.tween(ClockwiseMotion.Short)),
             ) {
-                TabBar(selected = selectedTab, onSelect = { selectedTab = it })
+                TabBar(
+                    selected = navigation.selectedTab,
+                    onSelect = { navigation = navigation.selectTab(it) },
+                )
             }
         },
         // Each tab screen owns its own window insets; only the bar is added here.
@@ -155,8 +161,7 @@ fun MainScreen(
                     version = bannerVersion,
                     onOpen = {
                         updateViewModel.markBannerSeen()
-                        openUpdateRequest = true
-                        selectedTab = MainTab.SETTINGS
+                        navigation = navigation.openUpdatePage()
                     },
                     onDismiss = updateViewModel::markBannerSeen,
                 )
@@ -174,7 +179,7 @@ fun MainScreen(
                 }
                 Box(modifier = screensModifier) {
                     AnimatedContent(
-                        targetState = selectedTab,
+                        targetState = navigation.selectedTab,
                         modifier = Modifier
                             .fillMaxSize()
                             .clipToBounds(),
@@ -207,30 +212,50 @@ fun MainScreen(
                                 when (tab) {
                                     MainTab.ALARM -> AlarmScreen(
                                         onOpenEvent = { eventId ->
-                                            pendingEditEventId = eventId
-                                            selectedTab = MainTab.CALENDAR
+                                            navigation = navigation.openEventEditor(eventId)
                                         },
                                     )
 
                                     MainTab.AI -> AiScreen(
                                         onOpenSettings = {
-                                            openAiSettingsRequest = true
-                                            selectedTab = MainTab.SETTINGS
+                                            navigation = navigation.openAiSettings()
                                         },
                                     )
 
                                     MainTab.TAGS -> TagsScreen()
-                                    MainTab.SETTINGS -> SettingsScreen(
-                                        openAiSettingsRequest = openAiSettingsRequest,
-                                        onOpenAiSettingsRequestHandled = {
-                                            openAiSettingsRequest = false
-                                        },
-                                        openUpdateRequest = openUpdateRequest,
-                                        onOpenUpdateRequestHandled = { openUpdateRequest = false },
-                                    )
+                                    MainTab.SETTINGS -> when (navigation.settingsPage) {
+                                        null -> SettingsScreen(
+                                            onOpenAiSettings = {
+                                                navigation = navigation.openAiSettings()
+                                            },
+                                            onOpenUpdate = {
+                                                navigation = navigation.openUpdatePage()
+                                            },
+                                        )
+
+                                        SettingsPage.AiSettings -> AiSettingsScreen(
+                                            onBack = {
+                                                navigation = navigation.closeSettingsPage()
+                                            },
+                                        )
+
+                                        SettingsPage.Update -> UpdateScreen(
+                                            onBack = {
+                                                navigation = navigation.closeSettingsPage()
+                                            },
+                                        )
+                                    }
                                     MainTab.CALENDAR -> CalendarScreen(
-                                        pendingEventId = pendingEditEventId,
-                                        onPendingEventConsumed = { pendingEditEventId = null },
+                                        editorTarget = navigation.eventEditor,
+                                        onAddEvent = { start, end ->
+                                            navigation = navigation.openNewEvent(start, end)
+                                        },
+                                        onEditEvent = { id ->
+                                            navigation = navigation.openEventEditor(id)
+                                        },
+                                        onEditorDismissed = {
+                                            navigation = navigation.closeEventEditor()
+                                        },
                                     )
                                 }
                             }

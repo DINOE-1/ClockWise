@@ -6,12 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.util.Log
-import com.dinoe.clockwise.ClockwiseApp
 import com.dinoe.clockwise.MainActivity
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.MAX_ACTIVE_ALARMS
 import com.dinoe.clockwise.data.ScheduleResult
+import com.dinoe.clockwise.di.appGraph
 import java.time.LocalTime
 
 data class RestoreResult(
@@ -176,7 +176,7 @@ object AlarmScheduler {
      * scheduled at an invalid instant.
      */
     suspend fun rescheduleAllEnabled(context: Context): RestoreResult {
-        val alarmDao = (context.applicationContext as ClockwiseApp).database.alarmDao()
+        val alarmDao = context.appGraph.database.alarmDao()
         val enabled = alarmDao.getEnabled().take(MAX_ACTIVE_ALARMS)
         var scheduled = 0
         var disabled = 0

@@ -6,7 +6,7 @@ import android.net.Uri
 import android.provider.Settings
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.data.Alarm
-import com.dinoe.clockwise.ui.ThemePreferences
+import com.dinoe.clockwise.di.appGraph
 import kotlinx.coroutines.flow.first
 
 /**
@@ -24,7 +24,7 @@ object AlarmSounds {
         if (ringtone != DEFAULT) return ringtone
         // A preference read must never stop an alarm from ringing; fall back to the system sound.
         val configured = runCatching {
-            ThemePreferences(context).defaultRingtone.first()
+            context.appGraph.themePreferences.defaultRingtone.first()
         }.getOrDefault(DEFAULT)
         return when (configured) {
             SILENT -> SILENT

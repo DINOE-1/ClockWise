@@ -3,7 +3,7 @@ package com.dinoe.clockwise.widget
 import android.content.Context
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.di.appGraph
 import kotlinx.coroutines.launch
 
 /**
@@ -21,7 +21,7 @@ class ScheduleWidgetReceiver : GlanceAppWidgetReceiver() {
         // which a broadcast receiver's main thread must not run. Arm from the application scope
         // instead, with the day's real events — arming from the default empty list would put the
         // first alarm at midnight and leave the rest of today uncovered.
-        (context.applicationContext as ClockwiseApp).applicationScope.launch {
+        context.appGraph.applicationScope.launch {
             WidgetRefresh.scheduleNextRefreshFromToday(context)
         }
     }

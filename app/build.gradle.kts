@@ -152,6 +152,20 @@ android {
         // BuildConfig.VERSION_NAME and BuildConfig.DEBUG drive the in-app update check.
         buildConfig = true
     }
+
+    testOptions {
+        unitTests {
+            // Robolectric-backed unit tests load the merged Android resources and manifest.
+            isIncludeAndroidResources = true
+        }
+    }
+
+    sourceSets {
+        getByName("debug") {
+            // Room's MigrationTestHelper opens exported schemas from assets under Robolectric.
+            assets.directories.add("$projectDir/schemas")
+        }
+    }
 }
 
 room {
@@ -178,6 +192,13 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(libs.room.testing)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
 
     debugImplementation(libs.compose.ui.tooling)
+    debugImplementation(libs.compose.ui.test.manifest)
 }

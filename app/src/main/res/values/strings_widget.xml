@@ -1,24 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Home-screen agenda widget. -->
-    <string name="widget_label">未來七天</string>
-    <string name="widget_description">在桌面上查看接下來七天的行程</string>
+    <string name="widget_label">Next 7 days</string>
+    <string name="widget_description">See the next seven days on your home screen</string>
 
     <!-- The span on the left and the week's count on the right. The same pair also names one day
          inside the list: its weekday and date, then its own count. -->
     <plurals name="widget_count_week">
-        <item quantity="other">%1$d 個行程</item>
+        <item quantity="one">%1$d event</item>
+        <item quantity="other">%1$d events</item>
     </plurals>
-    <string name="widget_header_description">%1$s，%2$s</string>
+    <string name="widget_header_description">%1$s, %2$s</string>
 
     <!-- One row reads as a single item: the time, then what happens at it. -->
-    <string name="widget_row_description">%1$s，%2$s</string>
+    <string name="widget_row_description">%1$s, %2$s</string>
 
     <!-- The all-day band's time column: an all-day event has no clock time to show. -->
-    <string name="widget_all_day">全天</string>
+    <string name="widget_all_day">All day</string>
 
     <!-- Empty states. The first means the seven days shown hold nothing; the second means the app
          holds no events at all, so it invites the tap that starts one. -->
-    <string name="widget_no_events">未來七天沒有行程</string>
-    <string name="widget_no_data">還沒有行程，點一下新增</string>
+    <string name="widget_no_events">Nothing in the next seven days</string>
+    <string name="widget_no_data">No events yet — tap to add one</string>
 </resources>

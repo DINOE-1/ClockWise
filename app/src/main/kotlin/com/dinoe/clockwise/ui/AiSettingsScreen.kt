@@ -54,6 +54,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.ai.AiConfig
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.ai.AiModelInfo
 import com.dinoe.clockwise.ai.AiProviderConfig
 import com.dinoe.clockwise.ai.AiProviderId
@@ -80,7 +81,7 @@ private val SheetInset = 16.dp
 @Composable
 fun AiSettingsScreen(
     onBack: () -> Unit,
-    viewModel: AiSettingsViewModel = viewModel(),
+    viewModel: AiSettingsViewModel = viewModel(factory = AppViewModelProvider.Factory),
 ) {
     val config by viewModel.config.collectAsStateWithLifecycle()
     var detailKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -322,7 +323,7 @@ private fun AiProviderDetail(
             ClockwiseScreenHeader(
                 title = AiProviders.preset(providerId).displayName,
                 overline = provider?.preset?.baseUrl,
-                actions = { BackAction(onBack) },
+                leading = { BackAction(onBack) },
             )
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },

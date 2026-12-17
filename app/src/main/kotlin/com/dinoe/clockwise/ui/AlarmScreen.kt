@@ -102,6 +102,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.dinoe.clockwise.R
 import com.dinoe.clockwise.alarm.AlarmPermissions
+import com.dinoe.clockwise.di.AppViewModelProvider
 import com.dinoe.clockwise.alarm.AlarmScheduler
 import com.dinoe.clockwise.data.Alarm
 import com.dinoe.clockwise.data.ScheduleResult
@@ -249,7 +250,7 @@ private fun ringBannerText(resources: Resources, alarm: Alarm, now: LocalDateTim
 
 @Composable
 fun AlarmScreen(
-    viewModel: AlarmViewModel = viewModel(factory = AlarmViewModel.factory),
+    viewModel: AlarmViewModel = viewModel(factory = AppViewModelProvider.Factory),
     onOpenEvent: (Long) -> Unit = {},
 ) {
     val groups by viewModel.alarmGroups.collectAsStateWithLifecycle()

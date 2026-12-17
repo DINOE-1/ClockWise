@@ -1,7 +1,7 @@
 package com.dinoe.clockwise.data
 
 import android.content.Context
-import com.dinoe.clockwise.ClockwiseApp
+import com.dinoe.clockwise.di.appGraph
 import java.io.InputStream
 import java.io.OutputStream
 import java.time.ZoneId
@@ -17,9 +17,9 @@ data class IcsImportResult(
  * the same rules as events created in the UI.
  */
 class IcsRepository(context: Context) {
-    private val app = context.applicationContext as ClockwiseApp
-    private val eventDao = app.database.eventDao()
-    private val scheduleWriter = app.scheduleWriter
+    private val graph = context.appGraph
+    private val eventDao = graph.database.eventDao()
+    private val scheduleWriter = graph.scheduleWriter
 
     suspend fun exportIcs(output: OutputStream) {
         writeIcs(output, eventDao.getAll())

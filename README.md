@@ -296,6 +296,15 @@ analytics SDK, or backend server.
   Clockwise does not proxy requests or keep a server-side copy.
 - The update check asks GitHub only for its public release list. The request carries no account,
   device, or usage data, and the release list it returns contains no information about you.
+- Updates are downloaded over HTTPS from the release asset URL GitHub returns. Before handing the
+  APK to the system installer, ClockWise verifies that its package name matches the installed app
+  and that its signing certificate SHA-256 matches the currently installed app; if either check
+  fails, the downloaded file is deleted and installation is refused. Android's PackageInstaller
+  also independently rejects any APK signed with a different key. GitHub releases do not publish a
+  separate checksum or hash, so transport trust rests on HTTPS to GitHub and the certificate pin
+  is the integrity check against a substituted binary. This does not protect against a compromise
+  of the GitHub release account or its metadata, nor does it cover a fresh install from an
+  externally supplied APK.
 - Conversations and usage data are stored only in the local Room database and are not uploaded.
 - Cloud backup and device-to-device migration are disabled (`allowBackup=false`; the Android 12+
   extraction rules exclude every domain), so the database and the encrypted key blobs never

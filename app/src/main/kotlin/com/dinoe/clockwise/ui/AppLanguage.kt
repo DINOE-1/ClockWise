@@ -7,6 +7,7 @@ import java.util.Locale
 enum class AppLanguage(val tag: String?) {
     SYSTEM(null),
     TRADITIONAL_CHINESE("zh-TW"),
+    SIMPLIFIED_CHINESE("zh-CN"),
     ENGLISH("en");
 
     companion object {
